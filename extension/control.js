@@ -74,17 +74,106 @@ function renderControl(info) {
   if(window!==window.top)return;
   const key="__dshControlBannerV3";
   let ui=globalThis[key];
-  if(info.state==="free"){ui?.host.remove();return;}
+  if(info.state==="free"){ui?.finishDrag();ui?.host.remove();return;}
   if(!ui) {
     const host=document.createElement("div");
     host.setAttribute("data-dsh-control-ui","");
-    host.style.cssText="all:initial!important;position:fixed!important;top:12px!important;right:12px!important;z-index:2147483647!important;pointer-events:auto!important";
+    // Keep placement in the isolated world; dragging never writes page storage or exposes control IDs.
+    host.style.cssText="all:initial!important;position:fixed!important;top:0!important;left:0!important;right:auto!important;width:max-content!important;z-index:2147483647!important;pointer-events:auto!important";
     const shadow=host.attachShadow({mode:"closed"});
     const style=document.createElement("style");
-    style.textContent=":host{color-scheme:light} .bar{font:13px/1.5 system-ui,'Microsoft YaHei',sans-serif;background:#16342b;color:white;padding:10px 12px;border-radius:10px;box-shadow:0 3px 14px #0003;display:flex;gap:12px;align-items:center;max-width:min(430px,85vw)}button{font:inherit;border:1px solid #fff8;background:#ffffff15;color:white;border-radius:6px;padding:4px 8px;cursor:pointer}button:focus-visible{outline:2px solid white}.label{overflow-wrap:anywhere}";
-    const bar=document.createElement("div");bar.className="bar";bar.setAttribute("role","status");
+    style.textContent=`
+      :host{color-scheme:light}
+      .bar{box-sizing:border-box;font:13px/1.5 system-ui,'Microsoft YaHei',sans-serif;background:#16342b;color:white;
+        padding:10px 12px;border-radius:10px;box-shadow:0 3px 14px #0003;display:flex;gap:8px;align-items:center;
+        max-width:min(520px,calc(100vw - 24px));transition:box-shadow 120ms ease-out}
+      .bar[data-state="paused"],.bar[data-state="stopping"],.bar[data-state="offline"]{background:#633f18}
+      .bar[data-dragging="true"]{box-shadow:0 6px 22px #0005}
+      button{font:inherit;border:1px solid #fff8;background:#ffffff15;color:inherit;border-radius:6px;padding:4px 8px;cursor:pointer}
+      button:focus-visible{outline:2px solid white;outline-offset:2px}button:disabled{cursor:default;opacity:.65}
+      .handle{display:flex;gap:8px;align-items:center;min-width:0;border:0;background:transparent;padding:4px 2px;
+        cursor:grab;touch-action:none;user-select:none;text-align:left}
+      .bar[data-dragging="true"] .handle{cursor:grabbing}
+      .dot{width:8px;height:8px;border-radius:50%;background:#86efac;flex:none}
+      .bar[data-state="paused"] .dot,.bar[data-state="stopping"] .dot,.bar[data-state="offline"] .dot{background:#fcd34d}
+      .label{min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+      .toggle,.action{flex:none;white-space:nowrap}
+      /* Keep the folded view to the draggable status dot and expand control only. */
+      .bar[data-collapsed="true"]{padding:4px 6px}
+      .bar[data-collapsed="true"] .label,.bar[data-collapsed="true"] .action{display:none}
+      @media(prefers-reduced-motion:reduce){.bar{transition:none}}
+    `;
+    const bar=document.createElement("div");bar.className="bar";bar.setAttribute("role","group");bar.setAttribute("aria-label","DSH 页面控制");
+    const handle=document.createElement("button");handle.type="button";handle.className="handle";
+    const dot=document.createElement("span");dot.className="dot";dot.setAttribute("aria-hidden","true");
     const label=document.createElement("span");label.className="label";
-    const button=document.createElement("button");button.type="button";
+    const toggle=document.createElement("button");toggle.type="button";toggle.className="toggle";
+    const button=document.createElement("button");button.type="button";button.className="action";
+    ui={host,bar,handle,label,toggle,button,info,collapsed:false,position:null,drag:null,suppressClick:false};globalThis[key]=ui;
+    // Clamp the complete bar after resizing, folding or a status/name change so actions remain reachable.
+    ui.place=()=>{
+      if(!host.isConnected)return;
+      const bounds=host.getBoundingClientRect(),width=document.documentElement.clientWidth,height=document.documentElement.clientHeight;
+      const gapX=Math.max(0,Math.min(12,(width-bounds.width)/2)),gapY=Math.max(0,Math.min(12,(height-bounds.height)/2));
+      const x=Math.max(gapX,Math.min(ui.position?.x ?? width-bounds.width-gapX,Math.max(gapX,width-bounds.width-gapX)));
+      const y=Math.max(gapY,Math.min(ui.position?.y ?? gapY,Math.max(gapY,height-bounds.height-gapY)));
+      if(ui.position)ui.position={x,y};
+      host.style.setProperty("transform",`translate3d(${x}px,${y}px,0)`,"important");
+    };
+    ui.refresh=()=>{
+      // Page-command guards carry lease fields only; retain display metadata from the latest banner update.
+      const current=ui.info;
+      const full=current.state==="paused"?"已停止旧任务控制":current.state==="stopping"?"正在停止，等待旧操作结束":
+        !current.connected?"连接中断，控制已暂停":current.agentName+" 正在控制此页面";
+      label.textContent=full;
+      const caption=ui.collapsed?"展开":"收起";
+      for(const target of [handle,toggle])target.setAttribute("aria-expanded",String(!ui.collapsed));
+      handle.title=full+"；拖动移动，点击"+caption+"，方向键移动";
+      handle.setAttribute("aria-label",handle.title);
+      toggle.textContent=caption;toggle.title=caption+"控制条";toggle.setAttribute("aria-label",toggle.title);
+      bar.setAttribute("data-collapsed",String(ui.collapsed));
+      bar.setAttribute("data-state",current.state==="active" && !current.connected?"offline":current.state);
+      button.textContent=current.state==="paused"?"允许旧任务重新申请":"停止控制";
+      button.title=current.state==="paused"?"允许旧任务重新申请":"停止控制";
+      button.disabled=current.state==="stopping";
+      ui.place();
+    };
+    const toggleCollapsed=event=>{
+      if(!event.isTrusted)return;
+      // Pointer capture can produce a click after a drag; only a separate click should fold the bar.
+      if(event.currentTarget===handle && ui.suppressClick && event.detail!==0){ui.suppressClick=false;return;}
+      ui.suppressClick=false;ui.collapsed=!ui.collapsed;ui.refresh();
+    };
+    handle.onclick=toggleCollapsed;toggle.onclick=toggleCollapsed;
+    ui.finishDrag=(suppressClick=false)=>{
+      const drag=ui.drag;if(!drag)return;
+      ui.drag=null;ui.suppressClick=suppressClick && drag.moved;bar.removeAttribute("data-dragging");
+      if(handle.hasPointerCapture(drag.id))handle.releasePointerCapture(drag.id);
+    };
+    // Accept user gestures only, just like stop/allow; page-dispatched pointer events cannot move the UI.
+    handle.onpointerdown=event=>{
+      if(!event.isTrusted || !event.isPrimary || event.button!==0 || ui.drag)return;
+      const bounds=host.getBoundingClientRect();
+      ui.suppressClick=false;ui.drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:bounds.left,top:bounds.top,moved:false};
+      handle.setPointerCapture(event.pointerId);
+    };
+    handle.onpointermove=event=>{
+      const drag=ui.drag;if(!event.isTrusted || !drag || event.pointerId!==drag.id)return;
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!drag.moved && Math.hypot(dx,dy)<5)return;
+      drag.moved=true;bar.setAttribute("data-dragging","true");
+      ui.position={x:drag.left+dx,y:drag.top+dy};ui.place();
+    };
+    handle.onpointerup=event=>{if(event.isTrusted && event.pointerId===ui.drag?.id)ui.finishDrag(true);};
+    handle.onpointercancel=handle.onlostpointercapture=event=>{if(event.isTrusted && event.pointerId===ui.drag?.id)ui.finishDrag();};
+    handle.onkeydown=event=>{
+      if(!event.isTrusted)return;
+      if(event.key==="Escape" && ui.drag){ui.finishDrag();event.preventDefault();return;}
+      const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if(!direction)return;
+      event.preventDefault();const bounds=host.getBoundingClientRect(),step=event.shiftKey?24:12;
+      ui.position={x:bounds.left+direction[0]*step,y:bounds.top+direction[1]*step};ui.place();
+    };
     button.onclick=event=>{
       if(!event.isTrusted)return;
       button.disabled=true;
@@ -92,13 +181,14 @@ function renderControl(info) {
       chrome.runtime.sendMessage({type:current.state==="paused"?"dsb-allow-control":"dsb-stop-control",leaseId:current.leaseId})
         .catch(()=>{button.disabled=false;});
     };
-    bar.append(label,button);shadow.append(style,bar);ui={host,label,button};globalThis[key]=ui;
+    handle.append(dot,label);bar.append(handle,toggle,button);shadow.append(style,bar);
+    window.addEventListener("resize",()=>{ui.finishDrag();ui.place();});
+    // One observer per document handles text wrapping/font changes without renewal-time listeners.
+    new ResizeObserver(()=>ui.place()).observe(bar);
   }
   if(!ui.host.isConnected)document.documentElement.append(ui.host);
-  ui.label.textContent=info.state==="paused"?"已停止旧任务控制":info.state==="stopping"?"正在停止，等待旧操作结束":
-    !info.connected?"连接中断，控制已暂停":info.agentName+" 正在控制此页面";
-  ui.button.textContent=info.state==="paused"?"允许旧任务重新申请":"停止控制";
-  ui.button.disabled=info.state==="stopping";
+  ui.info=info;
+  ui.refresh();
 }
 async function finishControl(tabId,leaseId) {
   const l=tabControls.get(tabId);

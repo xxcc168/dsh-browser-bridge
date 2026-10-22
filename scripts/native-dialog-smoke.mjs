@@ -7,6 +7,7 @@ import {join,resolve,basename} from "node:path";
 import {fileURLToPath} from "node:url";
 import net from "node:net";
 import {once} from "node:events";
+import {verifyControlBanner} from "./control-banner-scenarios.mjs";
 
 const root=fileURLToPath(new URL("..",import.meta.url));
 const browserPath=process.argv[2] || process.env.DSH_BROWSER_BINARY || [
@@ -105,6 +106,8 @@ try {
   const tabId=opened.data.id;
   const ready=await api("/api/tabs/"+tabId+"/wait",{selector:"#blank-alert",timeout:5000});assert.equal(ready.status,200,JSON.stringify(ready.data));
   const observed=await api("/api/tabs/"+tabId+"/dialog");assert.equal(observed.data.observation,"monitoring",JSON.stringify(observed.data));
+  // Verify trusted banner interactions on the same isolated fixture before opening native modals.
+  await verifyControlBanner({workerEval,tabId,api,until,artifacts:join(root,".verify")});
   for(const fixture of [
     {selector:"#blank-alert",type:"alert",accept:true,expected:"alert closed"},
     {selector:"#native-confirm",type:"confirm",accept:false,expected:"cancelled"},
@@ -152,7 +155,7 @@ try {
   await until(()=>workerEval("!tabControls.has("+tabId+") && ![...runningControls.values()].some(operation=>operation.tabId==="+tabId+")"),"actual suspended work drain");
   console.log("PASS real native stop: immediate acknowledgement, original task fenced, manual recovery does not replay SQL or commands");
   console.log(JSON.stringify({browser:basename(browserPath),bridgeVersion:JSON.parse(readFileSync(join(root,"package.json"),"utf8")).version,
-    isolated:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
+    isolated:true,controlBanner:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
 } finally {
   // Only the debugger endpoint from our fresh profile is allowed to close this test browser.
   if(connection)await connection.send("Browser.close").catch(()=>{});

@@ -12,7 +12,7 @@
 | `npm run cli -- status` | 检查服务、扩展协议、连接和占用 |
 | `npm run check` | 所有源码语法检查、工具注册与目录完整性检查 |
 | `npm test` | 隔离端口运行行为与 MCP 集成测试，不操作用户页面 |
-| `npm run test:native-browser` | 用已安装 Chromium、临时配置与随机端口运行原生弹窗验收，不下载浏览器、不接入共享 8765 |
+| `npm run test:native-browser` | 用已安装 Chromium、临时配置与随机端口验收控制条拖动/折叠和原生弹窗，不下载浏览器、不接入共享 8765；控制条截图写入忽略的 .verify/ |
 | `npm run test:live-browser` | 发布前显式验收现有 Chrome/MCP：仅新建本地测试页，检查 27 个工具、真实弹窗、五分钟保持和固定公开搜索；截图/报告写入忽略的 .verify/ |
 | `npm run icons` | 用内置编码器生成 extension/icons 下的三个 PNG |
 
@@ -72,7 +72,7 @@ controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=2000
 
 在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 1.6.2，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
 
-`npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。
+`npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证页面控制条的真实鼠标/键盘折叠、仅圆点和展开按钮的折叠态、拖动阈值、展开后停止/允许、续租保留、窄窗口及长任务名边界，并验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。控制条展开、折叠、移动和窄窗口截图保存在忽略的 `.verify/control-banner-*.png`。截图和调试输入仅针对隔离浏览器的本地测试页。
 
 版本沿革见 [CHANGELOG](../CHANGELOG.md)。日期命名的实施与验收记录保留历史验证边界，不代替上述当前运维步骤。
 
