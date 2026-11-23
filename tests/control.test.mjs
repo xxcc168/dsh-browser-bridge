@@ -58,6 +58,17 @@ test("uncertain grant acknowledgement remains fenced until reconciliation",async
   assert.equal(l.state,"stopping");assert.throws(()=>controls.admit(1,B,"B"),/TAB_OCCUPIED/);
 });
 
+test("a definitive out-of-window refusal never blocks the rightful task; provisional opens still drain",async()=>{
+  const controls=new ControlManager({sync:async(l,action)=>{
+    if(action==="grant" && l.owner===A)throw Object.assign(Error("wrong window"),{code:"WINDOW_SCOPE_MISMATCH",definitive:true});
+    return {drained:false};
+  }});
+  await assert.rejects(controls.admit(1,A,"A").ready,/wrong window/);
+  await controls.admit(1,B,"B").ready;
+  const opened=controls.admit(2,A,"A",undefined,{provisionalId:"already-created-in-extension"});
+  await assert.rejects(opened.ready,/wrong window/);assert.throws(()=>controls.admit(2,B,"B"),/TAB_OCCUPIED/);
+});
+
 test("a rejected extension renewal must not leave the bridge reporting active control",async()=>{
   const controls=new ControlManager({sync:async(_lease,action)=>{
     if(action==="renew")throw Error("CONTROL_REVOKED: extension lease expired");

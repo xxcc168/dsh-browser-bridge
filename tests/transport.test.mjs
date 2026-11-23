@@ -22,7 +22,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function attach() {
   const sock=new WebSocket(base.replace("http:","ws:")+"/ws");
   await once(sock,"open");
-  sock.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1"]},controls:[...localControls.values()],
+  sock.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1","task-window-v1"]},controls:[...localControls.values()],
     blocked:[...blocked].map(([tabId,owners])=>({tabId,owners:[...owners]}))}));
   sock.on("message",raw=>{
     const message=JSON.parse(raw);
@@ -34,6 +34,9 @@ async function attach() {
         dialog:{observation:"monitoring",known:true,active:nativeDialogs.get(l.tabId) || null}});
       if(message.action==="inspect") {
         sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:true,snapshot:snapshot()}));return;
+      }
+      if(message.action==="grant" && l.tabId===740){
+        sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:false,error:"CONTROL_STOPPED: stopped after tab creation"}));return;
       }
       if(message.action==="revoke") {
         const existing=localControls.get(l.tabId);if(existing)existing.state="stopping";
@@ -52,6 +55,9 @@ async function attach() {
     }
     if(message.type!=="command")return;
     const c=message.command;calls.push(c);
+    if(c.action==="open" && c.url==="https://fixture.test/stopped-open"){
+      sock.send(JSON.stringify({type:"response",id:message.id,ok:false,error:"CONTROL_REVOKED: 已创建标签 9 后撤销"}));return;
+    }
     if(c.action==="dialog") {
       sock.send(JSON.stringify({type:"response",id:message.id,ok:true,data:{observation:"monitoring",known:true,active:nativeDialogs.get(c.tabId) || null}}));return;
     }
@@ -77,7 +83,7 @@ async function attach() {
     }
     let data={ok:true};
     if(c.action==="listTabs")data=[{id:1,title:"Fixture",url:"https://fixture.test/",active:false}];
-    if(c.action==="open")data={id:99,url:c.url,active:c.active};
+    if(c.action==="open")data={id:c.url==="https://fixture.test/post-open-stop"?740:99,url:c.url,active:c.active};
     if(c.action==="click")data={clicked:true};
     if(c.action==="wait")data={found:c.selector!=="#missing"};
     if(c.action==="type")data={typed:true,verified:true,length:c.text?.length};
@@ -113,6 +119,20 @@ async function api(path,body,headers={},method=body===undefined?"GET":"POST",sig
 test("raw requests cannot bypass mandatory ownership",async()=>{
   const r=await api("/api/tabs/10/click",{selector:"#no"},{"X-DSH-Owner":""});
   assert.equal(r.status,409);assert.equal(r.data.code,"AGENT_ID_REQUIRED");assert.equal(calls.some(c=>c.tabId===10),false);
+});
+test("stopped provisional open is unknown, inspectable by request id and never replayed",async()=>{
+  const body={url:"https://fixture.test/stopped-open"},headers={"X-DSH-Request-Id":"stopped-open"};
+  const opened=await api("/api/tabs",body,headers);assert.equal(opened.data.code,"CONTROL_REVOKED");
+  assert.equal(opened.data.state,"unknown");assert.equal(opened.data.recovery.automaticRetryAllowed,false);
+  assert.equal((await api("/api/requests/stopped-open")).data.state,"unknown");
+  await api("/api/tabs",body,headers);assert.equal(calls.filter(c=>c.action==="open" && c.url===body.url).length,1);
+});
+test("an acknowledged tab creation followed by a refused lease must report the tab and forbid replay",async()=>{
+  const body={url:"https://fixture.test/post-open-stop"},headers={"X-DSH-Request-Id":"post-open-stop"};
+  const opened=await api("/api/tabs",body,headers);
+  assert.equal(opened.data.code,"CONTROL_STOPPED");assert.equal(opened.data.state,"unknown");assert.match(opened.data.error,/740/);
+  assert.equal((await api("/api/requests/post-open-stop")).data.recovery.automaticRetryAllowed,false);
+  await api("/api/tabs",body,headers);assert.equal(calls.filter(c=>c.action==="open" && c.url===body.url).length,1);
 });
 test("competing owner fails immediately during a busy queue and cannot execute after release",async()=>{
   const first=api("/api/tabs/11/click",{selector:"#hold"});

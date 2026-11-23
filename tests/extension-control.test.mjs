@@ -8,7 +8,7 @@ function setup(saved={}) {
   const messages=[],storage=[],ui=[];
   const context={
     chrome:{storage:{session:{get:async defaults=>({...defaults,...saved}),set:async value=>storage.push(value)}},
-      tabs:{get:async id=>({id})},action:{setBadgeText:async info=>ui.push(info),setBadgeBackgroundColor:async()=>{},setTitle:async()=>{}},
+      tabs:{get:async id=>({id,windowId:1})},action:{setBadgeText:async info=>ui.push(info),setBadgeBackgroundColor:async()=>{},setTitle:async()=>{}},
       scripting:{executeScript:async()=>[{documentId:"current",frameId:0}]}},
     ws:{readyState:1},WebSocket:{OPEN:1},send:(_sock,msg)=>messages.push(msg),console,crypto:webcrypto,
   };
@@ -18,6 +18,73 @@ function setup(saved={}) {
     ready:()=>get("controlReady"),control:(action,lease)=>context.handleControl(context.ws,{id:"rpc",action,lease,instanceId:"bridge"})};
 }
 const lease={id:"lease-A",tabId:1,owner:"owner-A",agentName:"Task A",expiresAt:Date.now()+120000,state:"active"};
+
+test("a revoked grant waiting for its owner's first window never installs after drain",async()=>{
+  const e=setup();await e.ready();let enter,unblock;
+  const entered=new Promise(resolve=>{enter=resolve;}),paused=new Promise(resolve=>{unblock=resolve;});
+  e.context.chrome.tabs.get=async id=>{if(id===1){enter();await paused;}return {id,windowId:1};};
+  const waiting={...lease,id:"queued",tabId:2};
+  const first=e.control("grant",lease);await entered;
+  const second=e.control("grant",waiting);
+  await e.control("revoke",waiting);assert.equal(e.messages.at(-1).drained,true);
+  unblock();await Promise.all([first,second]);
+  assert.ok(e.messages.some(m=>!m.ok && /^CONTROL_REVOKED/.test(m.error)),"revoked grant was acknowledged or installed");
+  await e.control("grant",{...waiting,id:"legitimate",owner:"another-owner"});assert.equal(e.messages.at(-1).ok,true);
+});
+
+test("concurrent first grants select only one window; reading status never selects it",async()=>{
+  const e=setup();e.context.chrome.tabs.get=async id=>({id,windowId:id});
+  await e.control("inspect",{...lease,tabId:2});assert.equal(e.messages.at(-1).snapshot.boundWindowId,null);
+  await Promise.all([e.control("grant",lease),e.control("grant",{...lease,id:"another-lease",tabId:2})]);
+  const grants=e.messages.slice(1);assert.equal(grants.filter(m=>m.ok).length,1);
+  assert.equal(grants.find(m=>m.ok).snapshot.boundWindowId,1);assert.match(grants.find(m=>!m.ok).error,/WINDOW_SCOPE_MISMATCH/);
+  // Chrome merges session-storage updates; restart a worker after every lease has drained.
+  await e.control("revoke",lease);
+  const resumed=setup(Object.assign({},...e.storage));resumed.context.chrome.tabs.get=async id=>({id,windowId:id});
+  await resumed.control("grant",{...lease,id:"fresh",tabId:2});assert.match(resumed.messages.at(-1).error,/WINDOW_SCOPE_MISMATCH/);
+  await resumed.control("grant",{...lease,id:"fresh"});assert.equal(resumed.messages.at(-1).ok,true);
+});
+
+test("failed first-window persistence does not grant a lease or leak a binding into the next owner's save",async()=>{
+  const e=setup();await e.ready();let failNext=true;
+  e.context.chrome.tabs.get=async id=>({id,windowId:id});
+  e.context.chrome.storage.session.set=async value=>{
+    if(value.dshTaskWindows && failNext){failNext=false;throw Error("test storage unavailable");}
+    e.storage.push(structuredClone(value));
+  };
+  const other={...lease,id:"other",owner:"other-owner",tabId:2};
+  await Promise.all([e.control("grant",lease),e.control("grant",other)]);
+  const acks=e.messages.filter(m=>m.type==="controlAck");
+  assert.ok(acks.some(m=>!m.ok && /^WINDOW_SCOPE_STORAGE_FAILED/.test(m.error)),"a failed save was acknowledged");
+  await e.control("inspect",lease);assert.equal(e.messages.at(-1).snapshot.control,null);
+  const restored=setup(Object.assign({},...e.storage));restored.context.chrome.tabs.get=e.context.chrome.tabs.get;
+  await restored.control("inspect",{...lease,tabId:3});assert.equal(restored.messages.at(-1).snapshot.boundWindowId,null);
+  await restored.control("inspect",other);assert.equal(restored.messages.at(-1).snapshot.boundWindowId,2);
+});
+
+test("revoking the first grant during a session save leaves the next successful window free to bind",async()=>{
+  const e=setup();await e.ready();let enter,unblock;
+  const entered=new Promise(resolve=>{enter=resolve;}),paused=new Promise(resolve=>{unblock=resolve;});
+  e.context.chrome.tabs.get=async id=>({id,windowId:id});
+  e.context.chrome.storage.session.set=async value=>{
+    if(value.dshTaskWindows && enter){enter();enter=null;await paused;}
+    e.storage.push(structuredClone(value));
+  };
+  const first=e.control("grant",lease);await entered;
+  const stop=e.context.revokeLocal(1,"user_stopped",true);unblock();await Promise.all([first,stop]);
+  assert.ok(e.messages.some(m=>!m.ok && /^CONTROL_REVOKED/.test(m.error)));
+  const fresh=setup(Object.assign({},...e.storage));fresh.context.chrome.tabs.get=e.context.chrome.tabs.get;
+  for(const worker of [e,fresh]){
+    await worker.control("grant",{...lease,id:"next",tabId:2});
+    assert.equal(worker.messages.at(-1).snapshot?.boundWindowId,2,"a cancelled window survived in memory or session storage");
+  }
+});
+
+test("ordinary navigation in an uncontrolled window does not probe or inject into the page",async()=>{
+  const e=setup();await e.ready();let injections=0;
+  e.context.chrome.scripting.executeScript=async()=>{injections++;return [];};
+  await e.context.documentChanged(99);assert.equal(injections,0);
+});
 
 // A paused banner should retain one injection plus the latest state, not one per renewal.
 test("banner updates coalesce a paused injection and eventually apply the stopped state",async()=>{
@@ -105,7 +172,7 @@ test("user-stop runtime handler accepts extension UI senders and rejects foreign
   const event={addListener(){}};
   Object.assign(e.context.chrome,{
     alarms:{create(){},onAlarm:event},
-    tabs:{...e.context.chrome.tabs,onUpdated:event,onRemoved:event},
+    tabs:{...e.context.chrome.tabs,onUpdated:event,onAttached:event,onRemoved:event},
     runtime:{id:"bridge-extension",getManifest:()=>({name:"DSH",version:"1.2.0"}),
       getURL:path=>"chrome-extension://bridge-extension/"+path,
       onMessage:{addListener:fn=>{listener=fn;}}},

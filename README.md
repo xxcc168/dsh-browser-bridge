@@ -1,4 +1,4 @@
-# dsh-browser-bridge 1.6.2
+# dsh-browser-bridge 1.7.0
 
 统一维护 Chrome 扩展、本机 HTTP/WebSocket 服务和 MCP、DSH、CLI 入口。三个入口共用 lib/runtime.js，并从 tools.manifest.json 注册 27 个工具。
 
@@ -66,11 +66,13 @@ dsh-browser-bridge/
 
 ## 当前版本与升级
 
-- 适配器、bridge 和扩展版本均为 1.6.2；协议版本 3，能力标识包含 `atomic-session-v1` 与 `native-dialog-v1`。运行时仍会分别报告实际加载版本，磁盘版本不代替运行版本核验。
+- 版本 1.7.0，协议 3。运行 `browser_status` 核对三端 `versionsMatch=true`、`taskWindowAvailable=true`；磁盘版本不代表运行版本。
 - 需要 Node 22+、Chrome 120+；继续使用现有依赖，不需要新增软件包。
 - 当前默认读取预算、后台打开与定位要求见“工具”和“输出和恢复”；版本变化见 [CHANGELOG](CHANGELOG.md)。
 - 修改磁盘源码不等于运行进程已升级。重启 bridge、重载扩展并重连 MCP 客户端；DSH 接入方式见 [DSH 接入](docs/dsh-plugin.md)。
-- 不具备所需能力的旧扩展/bridge 下，新适配器的 status/tabs 可诊断；对应能力的动作明确返回 UPGRADE_REQUIRED，避免以旧实现假装完成新行为。
+- 混用没有 `task-window-v1` 的老版本时，可查服务状态，但不能列举、申请或操作页面。
+
+**窗口绑定**：同一任务第一次成功控制哪个标签，就固定在哪个窗口。先列出标签不会绑定；CLI 首次开页可显式传 `--windowId=N`。若你在另一窗口浏览，任务的开页、搜索和列表仍在原窗口；传错窗口会被拒绝。释放或关闭单个标签不解除绑定；绑定窗口关闭后须停下确认，不自动转移或创建窗口。截图和显式激活仍会把允许的目标窗口带到前台。不要更换任务身份来绕开绑定。
 
 ## MCP 配置
 
@@ -95,8 +97,8 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 | 工具 | 作用 | 调度 |
 |---|---|---|
 | `browser_status` | 查看服务、扩展和心跳状态 | 读取 |
-| `browser_tabs` | 列出标签页；默认不返回图标 | 读取 |
-| `browser_open` | 打开标签页；默认后台打开 | 串行写操作 |
+| `browser_tabs` | 按任务列出标签和窗口号；绑定后只列该窗口 | 读取 |
+| `browser_open` | 在任务窗口后台打开；首次可指定窗口 | 串行写操作 |
 | `browser_navigate` | 请求页面跳转；用 wait 确认就绪 | 串行写操作 |
 | `browser_activate` | 激活标签页并聚焦窗口 | 串行写操作 |
 | `browser_close` | 关闭指定标签页 | 串行写操作 |

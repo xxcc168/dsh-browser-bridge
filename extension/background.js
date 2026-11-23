@@ -55,7 +55,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void controlReady.then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1"],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1"],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);
@@ -138,33 +138,46 @@ function tabInfo(t) {
 }
 async function runCommand(cmd) {
   if (cmd.action === "ping") return {pong:Date.now()};
-  if (cmd.action === "listTabs") return (await chrome.tabs.query({})).map(tabInfo);
+  // Discovery is global only before this owner controls a tab. Listing never binds a task.
+  const bound=taskWindows.get(cmd.owner),scope=bound===undefined?{}:{windowId:bound};
+  if (cmd.action === "listTabs") return (await chrome.tabs.query(scope)).map(tabInfo);
   if (cmd.action === "getActive") {
-    const tabs = await chrome.tabs.query({active:true,lastFocusedWindow:true});
+    const tabs = await chrome.tabs.query({active:true,...(bound===undefined?{lastFocusedWindow:true}:scope)});
     return tabs.length ? tabInfo(tabs[0]) : null;
   }
   if (cmd.action === "open") {
-    const options = {url:String(cmd.url || "about:blank"),active:cmd.active === true};
-    if (cmd.windowId !== undefined) options.windowId = cmd.windowId;
-    const tab=await chrome.tabs.create(options);
-    tabControls.set(tab.id,{id:cmd.provisionalId,tabId:tab.id,owner:cmd.owner,agentName:cmd.agentName || "Agent",
-    // Use the bridge-issued expiry; the five-minute fallback is only for an older compatible bridge.
-    state:"active",expiresAt:cmd.leaseExpiresAt || Date.now()+300000});
-    await persistControls();
-    await ensureNativeDialogObserver(tab.id);await updateControlUI(tab.id);
-    return tabInfo(tab);
+    return tabInfo(await useTaskWindow(cmd.owner,cmd.provisionalId,async bound=>{
+      if(cmd.deadline && Date.now()>=cmd.deadline)throw new Error("DEADLINE_EXCEEDED: 等待任务首次绑定时开页请求已过期");
+      if(cmd.windowId!==undefined)checkTaskWindow(bound,cmd.windowId);
+      const windowId=bound ?? cmd.windowId,options={url:String(cmd.url || "about:blank"),active:cmd.active===true};
+      if(windowId!==undefined)options.windowId=windowId;
+      let tab;
+      try {tab=await chrome.tabs.create(options);}catch(error) {
+        // Closing A must not silently create the task's next tab in the user's B window.
+        if(bound!==undefined && !await chrome.windows.get(bound).catch(()=>null))throw new Error(`WINDOW_SCOPE_CLOSED: 已绑定的窗口 ${bound} 已关闭`);
+        throw error;
+      }
+      tabControls.set(tab.id,{id:cmd.provisionalId,tabId:tab.id,owner:cmd.owner,windowId:tab.windowId,agentName:cmd.agentName || "Agent",
+        state:"active",expiresAt:cmd.leaseExpiresAt || Date.now()+300000});
+      await persistControls();await ensureNativeDialogObserver(tab.id);await updateControlUI(tab.id);
+      // Even for an already bound window, a revoked provisional lease is not a successful open.
+      if(!activeControl(tab.id,cmd.owner,cmd.provisionalId))throw new Error(`CONTROL_REVOKED: 已创建的标签 ${tab.id} 在确认前已停止控制`);
+      return tab;
+    }));
   }
   const tabId = Number(cmd.tabId);
+  // A tab can be dragged to another window since its grant or while a batch was queued.
+  const tab=await chrome.tabs.get(tabId);
+  checkTaskWindow(bound,tab.windowId);ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
   // Native status/recovery never injects into the paused page.
   if(cmd.action==="dialog") {await nativeDialogReady;return {tabId,...nativeDialogSnapshot(tabId)};}
   if(cmd.action==="dialoghandle")return handleNativeDialog(cmd);
   if (cmd.expectedUrl && ["navigate","close","activate","screenshot"].includes(cmd.action)) {
-    if ((await chrome.tabs.get(tabId)).url !== cmd.expectedUrl) throw new Error("STALE_PAGE: URL 已变化");
+    if (tab.url !== cmd.expectedUrl) throw new Error("STALE_PAGE: URL 已变化");
   }
   if (cmd.action === "close") { await chrome.tabs.remove(tabId); return {closed:tabId}; }
   if (cmd.action === "navigate") return {...tabInfo(await chrome.tabs.update(tabId,{url:String(cmd.url)})),navigationRequested:true};
   if (cmd.action === "activate") {
-    const tab = await chrome.tabs.get(tabId);
     // Return the acknowledged update so agents never mistake successful activation for an inactive tab.
     const activated = await chrome.tabs.update(tabId,{active:true});
     await chrome.windows.update(tab.windowId,{focused:true});
@@ -176,7 +189,6 @@ async function runCommand(cmd) {
     return {frames:found.map(r=>({frameId:r.frameId,documentId:r.documentId,...r.result}))};
   }
   if (cmd.action === "screenshot") {
-    const tab = await chrome.tabs.get(tabId);
     await chrome.tabs.update(tabId,{active:true}); await chrome.windows.update(tab.windowId,{focused:true});
     await new Promise(r=>setTimeout(r,400));
     ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
@@ -442,8 +454,13 @@ chrome.alarms.create("dsb-keepalive",{periodInMinutes:0.5});
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="dsb-keepalive") {heartbeat();void controlTick();}});
 setInterval(()=>void controlTick(),1000);
 chrome.tabs.onUpdated.addListener((tabId,change)=>{
-  if(change.status==="loading" || change.url)tabGenerations.set(tabId,crypto.randomUUID());
+  if(tabGenerations.has(tabId) && (change.status==="loading" || change.url))tabGenerations.set(tabId,crypto.randomUUID());
   if(change.status==="complete")void documentChanged(tabId);
+});
+// Moving a controlled tab is a user action, not permission to follow it into the new window.
+chrome.tabs.onAttached.addListener((tabId,{newWindowId})=>{
+  const lease=tabControls.get(tabId);
+  if(lease && lease.windowId!==newWindowId)void revokeLocal(tabId,"tab_changed_window");
 });
 chrome.tabs.onRemoved.addListener(tabId=>{
   // Closed tabs cannot keep a stale native modal or debugger target in session storage.

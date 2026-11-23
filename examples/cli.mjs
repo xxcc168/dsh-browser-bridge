@@ -6,7 +6,7 @@ export const CLI_TOOLS=manifest.tools.map(t=>t.name.replace("browser_",""));
 export async function main(argv=process.argv.slice(2)) {
   const [cmd,...rest]=argv;
   if(!cmd || cmd==="help") {
-    console.log("browser-bridge CLI\n"+CLI_TOOLS.join(" | ")+"\ncall <browser_tool> <JSON>\ncall <browser_tool> --file <JSON文件>\nraw <METHOD> <path> [JSON]\n兼容: read <id> [--html], click <id> <selector> [--index=N], type <id> <selector> <text>, shot <id> [file.png]");
+    console.log("browser-bridge CLI\n"+CLI_TOOLS.join(" | ")+"\ncall <browser_tool> <JSON>\ncall <browser_tool> --file <JSON文件>\nraw <METHOD> <path> [JSON]\n兼容: open <url> [--windowId=N] [--active], read <id> [--html], click <id> <selector> [--index=N], type <id> <selector> <text>, shot <id> [file.png]");
     return;
   }
   const client=new BridgeClient({autoStart:false,namespace:"cli"});
@@ -17,7 +17,7 @@ export async function main(argv=process.argv.slice(2)) {
       args=JSON.parse(rest[1]==="--file"?readFileSync(rest[2],"utf8"):(rest[1] || "{}"));
     } else if(cmd==="raw") {
       const identity=client.identity(process.env.DSH_AGENT_ID,process.env.DSH_AGENT_NAME);
-      console.log(JSON.stringify(await client.request(rest[0],rest[1],rest[2]?JSON.parse(rest[2]):undefined,identity),null,2));return;
+      console.log(JSON.stringify(await client.rawRequest(rest[0],rest[1],rest[2]?JSON.parse(rest[2]):undefined,identity),null,2));return;
     } else {
       name="browser_"+(cmd==="shot"?"screenshot":cmd);
       const pos=rest.filter(s=>!s.startsWith("--"));
@@ -25,12 +25,19 @@ export async function main(argv=process.argv.slice(2)) {
       args={};
       if(!["status","tabs","open","search","request_status","session"].includes(cmd))args.tabId=Number(pos[0]);
       if(cmd==="tabs")args.activeOnly=rest.includes("--active");
-      if(cmd==="open") {args.url=pos[0];args.active=rest.includes("--active");}
+      if(cmd==="open") {
+        args.url=pos[0];args.active=rest.includes("--active");
+        // An explicit first window must not silently fall back to the user's foreground window.
+        const windowId=flag("windowId");
+        if(rest.includes("--windowId") || (windowId!==undefined && !/^\d+$/.test(windowId)))
+          throw Object.assign(Error("INVALID_ARGUMENT: 请使用 --windowId=非负整数"),{code:"INVALID_ARGUMENT"});
+        if(windowId!==undefined)args.windowId=Number(windowId);
+      }
       if(cmd==="navigate")args.url=pos[1];
       if(["extract","click","type","wait","scroll","check","select","hover"].includes(cmd))args.selector=pos[1];
       if(cmd==="read" && rest.includes("--html")) {
         const identity=client.identity(flag("agentId") || process.env.DSH_AGENT_ID,process.env.DSH_AGENT_NAME);
-        const data=await client.request("GET","/api/tabs/"+args.tabId+"/content?maxHtml=300000",undefined,identity);
+        const data=await client.rawRequest("GET","/api/tabs/"+args.tabId+"/content?maxHtml=300000",undefined,identity);
         console.log(data.html || "");return;
       }
       if(cmd==="extract" && pos[2])args.max=Number(pos[2]);

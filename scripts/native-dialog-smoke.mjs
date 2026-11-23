@@ -8,9 +8,10 @@ import {fileURLToPath} from "node:url";
 import net from "node:net";
 import {once} from "node:events";
 import {verifyControlBanner} from "./control-banner-scenarios.mjs";
+import {verifySearchAndMovedTabs} from "./window-scope-scenarios.mjs";
 
 const root=fileURLToPath(new URL("..",import.meta.url));
-const browserPath=process.argv[2] || process.env.DSH_BROWSER_BINARY || [
+const browserPath=process.argv.slice(2).find(arg=>arg!=="--live-release") || process.env.DSH_BROWSER_BINARY || [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
 ].find(existsSync);
@@ -63,12 +64,16 @@ try {
     return /^\d+$/.test(port) && pathSuffix?.startsWith("/devtools/browser/")?"ws://127.0.0.1:"+port+pathSuffix:false;
   },"disposable browser debugging endpoint");
   connection=await connectDebugger(endpoint);debugSocket=connection.socket;
-  const worker=await until(async()=>{
+  // Branded Chromium builds can have several built-in background.js workers in a fresh profile.
+  const {worker,sessionId}=await until(async()=>{
     const {targetInfos}=await connection.send("Target.getTargets");
-    // Chromium can expose built-in workers too; select only this extension's background script.
-    return targetInfos.find(target=>target.type==="service_worker" && target.url.startsWith("chrome-extension://") && target.url.endsWith("/background.js"));
+    for(const target of targetInfos.filter(t=>t.type==="service_worker" && t.url.startsWith("chrome-extension://") && t.url.endsWith("/background.js"))) {
+      const {sessionId}=await connection.send("Target.attachToTarget",{targetId:target.targetId,flatten:true});
+      const probe=await connection.send("Runtime.evaluate",{expression:"chrome.runtime?.getManifest().name",returnByValue:true},sessionId);
+      if(probe.result?.value===manifest.name)return {worker:target,sessionId};
+      await connection.send("Target.detachFromTarget",{sessionId});
+    }
   },"unpacked extension worker (some branded Chromium builds disable --load-extension)");
-  const {sessionId}=await connection.send("Target.attachToTarget",{targetId:worker.targetId,flatten:true});
   await connection.send("Runtime.enable",{},sessionId);
   const workerEval=async expression=>{
     const result=await connection.send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true},sessionId);
@@ -97,14 +102,39 @@ try {
   console.log("PASS real popup activation: unmodified manifest, trusted click, debugger permission present");
   await connection.send("Target.closeTarget",{targetId:popupTarget});
   await until(async()=>{const state=await (await fetch(base+"/api/status")).json();return state.connected;},"isolated extension connection");
+  // Run the unmodified live MCP workflow against this disposable browser, never the user's shared bridge.
+  if(process.argv.includes("--live-release")){
+    const live=spawn(process.execPath,[join(root,"scripts","live-browser-smoke.mjs")],{cwd:root,windowsHide:true,stdio:"inherit",
+      env:{...process.env,DSH_BRIDGE_URL:base,DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_AUTOSTART:"false"}});
+    const [code,signal]=await once(live,"exit");assert.equal(code,0,"isolated live release acceptance failed: "+(signal || code));
+  }
   const api=async(path,body)=>{
     const response=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-DSH-Owner":owner},
       body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
     return {status:response.status,data:await response.json()};
   };
+  // The task starts on an existing tab in A. Focus B as the user, without involving a real profile.
+  const seed=await workerEval("chrome.tabs.query({active:true,lastFocusedWindow:true}).then(([t])=>({id:t.id,windowId:t.windowId}))");
+  assert.equal((await api("/api/sessions",{action:"ensure",tabId:seed.id})).status,200);
+  const other=await workerEval("chrome.windows.create({url:'about:blank',focused:true}).then(w=>({id:w.id,tabId:w.tabs[0].id}))");
+  assert.notEqual(other.id,seed.windowId);
+  await until(()=>workerEval("chrome.windows.getLastFocused().then(w=>w.id==="+other.id+")"),"user focus on window B");
   const opened=await api("/api/tabs",{url:base+"/test",active:true});assert.equal(opened.status,200,JSON.stringify(opened.data));
+  assert.equal(opened.data.windowId,seed.windowId,"opening a tab must follow the task's first controlled window, not the foreground");
+  // Reading the inventory/active tab is not a new selection; both stay in A while B has focus.
+  assert.ok((await api("/api/tabs")).data.every(t=>t.windowId===seed.windowId),"bound task inventory exposed window B");
+  assert.equal((await api("/api/tabs/active")).data.windowId,seed.windowId);
+  const beforeB=await workerEval("chrome.tabs.query({windowId:"+other.id+"}).then(ts=>ts.map(t=>t.id))");
+  for(const [path,body] of [["/api/tabs",{url:base+"/test",windowId:other.id}],
+    ["/api/tabs/"+other.tabId+"/content"],["/api/tabs/"+other.tabId+"/screenshot"],
+    ["/api/tabs/"+other.tabId+"/activate",{}],["/api/sessions",{action:"status",tabId:other.tabId}]]) {
+    assert.equal((await api(path,body)).data.code,"WINDOW_SCOPE_MISMATCH",path);
+  }
+  assert.deepEqual(await workerEval("chrome.tabs.query({windowId:"+other.id+"}).then(ts=>ts.map(t=>t.id))"),beforeB);
+  console.log("PASS real window affinity: defaults, scoped inventory, cross-window read/activate/screenshot/open refused");
   const tabId=opened.data.id;
   const ready=await api("/api/tabs/"+tabId+"/wait",{selector:"#blank-alert",timeout:5000});assert.equal(ready.status,200,JSON.stringify(ready.data));
+  await verifySearchAndMovedTabs({base,api,workerEval,tabId,windowA:seed.windowId,windowB:other.id});
   const observed=await api("/api/tabs/"+tabId+"/dialog");assert.equal(observed.data.observation,"monitoring",JSON.stringify(observed.data));
   // Verify trusted banner interactions on the same isolated fixture before opening native modals.
   await verifyControlBanner({workerEval,tabId,api,until,artifacts:join(root,".verify")});
@@ -155,7 +185,7 @@ try {
   await until(()=>workerEval("!tabControls.has("+tabId+") && ![...runningControls.values()].some(operation=>operation.tabId==="+tabId+")"),"actual suspended work drain");
   console.log("PASS real native stop: immediate acknowledgement, original task fenced, manual recovery does not replay SQL or commands");
   console.log(JSON.stringify({browser:basename(browserPath),bridgeVersion:JSON.parse(readFileSync(join(root,"package.json"),"utf8")).version,
-    isolated:true,controlBanner:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
+    isolated:true,taskWindow:true,controlBanner:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
 } finally {
   // Only the debugger endpoint from our fresh profile is allowed to close this test browser.
   if(connection)await connection.send("Browser.close").catch(()=>{});

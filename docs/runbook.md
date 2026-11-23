@@ -13,6 +13,7 @@
 | `npm run check` | 所有源码语法检查、工具注册与目录完整性检查 |
 | `npm test` | 隔离端口运行行为与 MCP 集成测试，不操作用户页面 |
 | `npm run test:native-browser` | 用已安装 Chromium、临时配置与随机端口验收控制条拖动/折叠和原生弹窗，不下载浏览器、不接入共享 8765；控制条截图写入忽略的 .verify/ |
+| `npm run test:native-browser -- --live-release` | 在同一临时浏览器中增加完整的真实 MCP 发布验收（含真实等待 300 秒、固定公开搜索），无需重启日常 Chrome 或共享服务 |
 | `npm run test:live-browser` | 发布前显式验收现有 Chrome/MCP：仅新建本地测试页，检查 27 个工具、真实弹窗、五分钟保持和固定公开搜索；截图/报告写入忽略的 .verify/ |
 | `npm run icons` | 用内置编码器生成 extension/icons 下的三个 PNG |
 
@@ -56,7 +57,7 @@ bridge 的时间配置需使用正整数毫秒，修改后重启服务；不要�
 
 ### 运行版本核验与控制保持
 
-包、锁文件、工具 manifest、Chrome manifest 的当前版本统一为 1.6.2。运行时必须分别检查 adapterVersion、version、extension.version，不能仅看版本文件。stdio MCP 在进程启动时加载代码；bridge 重启或扩展重载不会更新适配器进程，必须在所用宿主中重新启动 MCP 进程。
+包、锁文件、工具 manifest、Chrome manifest 的源码版本统一为 1.7.0。任务空闲时再升级：重启 bridge、重载扩展，并重连所用宿主的 MCP/DSH 适配器。`browser_status` 应显示三端 1.7.0、`versionsMatch=true` 和 `taskWindowAvailable=true`。只修改磁盘或只重启一端不会完成升级。
 
 controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=20000。延长保持不会把每次工具请求改成五分钟，也不允许续租无限延长空闲占用或移交未结束的脚本。
 
@@ -70,7 +71,7 @@ controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=2000
 
 若点击启用出现 `Only permissions specified in the manifest may be requested`，先检查是否仍运行旧扩展清单或代码。当前版本在清单中声明 debugger 必需权限，不使用可选权限申请；历史原因见 [CHANGELOG](../CHANGELOG.md#原生弹窗开发修订)。
 
-在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 1.6.2，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
+在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 1.7.0，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
 
 `npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证页面控制条的真实鼠标/键盘折叠、仅圆点和展开按钮的折叠态、拖动阈值、展开后停止/允许、续租保留、窄窗口及长任务名边界，并验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。控制条展开、折叠、移动和窄窗口截图保存在忽略的 `.verify/control-banner-*.png`。截图和调试输入仅针对隔离浏览器的本地测试页。
 

@@ -22,7 +22,8 @@ const delay=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds))
 const startedAt=Date.now();let success=false,nativeTab,retention;
 async function invoke(name,args={},expectedError) {
   usedTools.add(name);
-  const reply=await client.callTool({name,arguments:{agentId,agentName:"Live release validation",...args}},undefined,{timeout:130000});
+  // Public status has no identity fields in its schema; do not rely on the SDK stripping unknown keys.
+  const reply=await client.callTool({name,arguments:name==="browser_status"?{}:{agentId,agentName:"Live release validation",...args}},undefined,{timeout:130000});
   const text=reply.content.filter(block=>block.type==="text").map(block=>block.text).join("\n");
   let data;try{data=JSON.parse(text);}catch{data=text;}
   if(name==="browser_search" && reply.isError && Number.isInteger(data.details?.tabId))owned.add(data.details.tabId);
@@ -56,6 +57,7 @@ try {
   await client.connect(transport);
   const state=await invoke("browser_status");
   assert.equal(state.connected,true);assert.equal(state.versionsMatch,true);
+  assert.equal(state.taskWindowAvailable,true,"live bridge and extension must enforce task window scope");
   assert.equal(state.version,manifest.version);assert.equal(client.getServerVersion().version,manifest.version);
   assert.deepEqual(state.controlPolicy,manifest.controlPolicy);
   assert.equal(state.pending,0);assert.equal(state.queuedWrites,0);assert.equal(state.controlledTabs,0,"Wait for other browser tasks before live verification");

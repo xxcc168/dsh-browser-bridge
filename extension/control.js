@@ -2,40 +2,79 @@
 const tabControls=new Map(),runningControls=new Map(),blockedOwners=new Map();
 const tabGenerations=new Map();
 const controlBannerJobs=new Map();
+// Task affinity outlives individual tab leases, but never crosses a browser session.
+const taskWindows=new Map(),firstWindowClaims=new Map();
+// In-flight grants are keyed by the actual request object so revoking a lease cancels every waiting copy.
+const installingControls=new Set();
+function checkTaskWindow(bound,actual) {
+  if(bound!==undefined && bound!==actual)throw new Error(`WINDOW_SCOPE_MISMATCH: 本任务已绑定窗口 ${bound}，不能操作窗口 ${actual}`);
+}
+async function useTaskWindow(owner,leaseId,useTab) {
+  // Only the first successful grant/open chooses the window. Concurrent first calls wait for that decision.
+  while(firstWindowClaims.has(owner))await firstWindowClaims.get(owner).catch(()=>{});
+  if(taskWindows.has(owner))return useTab(taskWindows.get(owner));
+  const first=Promise.resolve().then(()=>useTab(undefined)).then(async tab=>{
+    let bound;
+    try {bound=await persistControls({owner,tabId:tab.id,windowId:tab.windowId,leaseId});}
+    catch {
+      // Never acknowledge an unpersisted window. Opening may already have created this tab; do not close or replay it.
+      if(tabControls.get(tab.id)?.id===leaseId)await revokeLocal(tab.id,"window_storage_failed");
+      throw new Error(`WINDOW_SCOPE_STORAGE_FAILED: 窗口 ${tab.windowId} 的绑定未保存，请核对标签 ${tab.id}，勿自动重试`);
+    }
+    if(!bound)throw new Error(`CONTROL_REVOKED: 标签 ${tab.id} 的首次控制在保存窗口时已撤销或过期`);
+    return tab;
+  }).finally(()=>firstWindowClaims.delete(owner));
+  firstWindowClaims.set(owner,first);return first;
+}
 function tabGeneration(tabId) {
   if(!tabGenerations.has(tabId))tabGenerations.set(tabId,crypto.randomUUID());
   return tabGenerations.get(tabId);
 }
 function sessionSnapshot(tab,owner) {
   const l=tabControls.get(tab.id);
-  return {tab:{id:tab.id,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
+  return {boundWindowId:taskWindows.get(owner) ?? null,tab:{id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
     control:l?{id:l.id,owner:l.owner,agentName:l.agentName,state:l.state,expiresAt:l.expiresAt}:null,
     blocked:!!blockedOwners.get(tab.id)?.has(owner),
     running:[...runningControls.values()].filter(r=>r.tabId===tab.id).length,
     dialog:typeof nativeDialogSnapshot==="function"?nativeDialogSnapshot(tab.id):undefined};
 }
 let controlInstance=null,controlStoreTail=Promise.resolve();
-const controlReady=chrome.storage.session.get({dshControls:[],dshBlocked:[],dshRunning:[]}).then(saved=>{
+const controlReady=chrome.storage.session.get({dshControls:[],dshBlocked:[],dshRunning:[],dshTaskWindows:[]}).then(saved=>{
+  for(const [owner,windowId] of saved.dshTaskWindows)taskWindows.set(owner,windowId);
   for(const l of saved.dshControls){l.state="stopping";l.reason="worker_restarted";tabControls.set(l.tabId,l);}
   for(const item of saved.dshBlocked)blockedOwners.set(item.tabId,new Set(item.owners));
   // A lost worker cannot prove injected async JS stopped. Retain unresolved work.
   for(const r of saved.dshRunning)runningControls.set(r.id,{...r,orphaned:true});
 });
-function persistControls() {
+function persistControls(binding) {
   const snapshot={dshControls:[...tabControls.values()],dshBlocked:[...blockedOwners].map(([tabId,owners])=>({tabId,owners:[...owners]})),
     dshRunning:[...runningControls.values()].map(r=>({id:r.id,tabId:r.tabId,leaseId:r.leaseId,documentId:r.documentId,frameId:r.frameId}))};
-  controlStoreTail=controlStoreTail.then(()=>chrome.storage.session.set(snapshot)).catch(()=>{});
-  return controlStoreTail;
+  const write=controlStoreTail.then(async()=>{
+    if(!binding)return chrome.storage.session.set(snapshot);
+    const {owner,tabId,windowId,leaseId}=binding;
+    if(!activeControl(tabId,owner,leaseId))return false;
+    // Only committed bindings enter other writes. A stop during set() wins, including on worker restart.
+    await chrome.storage.session.set({...snapshot,dshTaskWindows:[...taskWindows,[owner,windowId]]});
+    if(!activeControl(tabId,owner,leaseId)){
+      await chrome.storage.session.set({dshTaskWindows:[...taskWindows]});return false;
+    }
+    taskWindows.set(owner,windowId);return true;
+  });
+  controlStoreTail=write.catch(()=>{});return binding?write:controlStoreTail;
 }
 function controlSnapshot() {
   return {controls:[...tabControls.values()].map(l=>({...l,sessionId:l.id,agentName:l.agentName})),
     blocked:[...blockedOwners].map(([tabId,owners])=>({tabId,owners:[...owners]}))};
 }
+// A lease must still be current after asynchronous work, including the first window's storage write.
+function activeControl(tabId,owner,leaseId) {
+  const l=tabControls.get(tabId);
+  return !!l && l.id===leaseId && l.owner===owner && l.state==="active" && l.expiresAt>Date.now();
+}
 function ownsCommand(msg) {
   const tabId=msg.command?.tabId;
   if(tabId===undefined || ["listTabs","getActive","ping"].includes(msg.command?.action))return;
-  const l=tabControls.get(tabId);
-  if(!l || l.id!==msg.leaseId || l.owner!==msg.owner || l.state!=="active" || l.expiresAt<=Date.now())
+  if(!activeControl(tabId,msg.owner,msg.leaseId))
     throw new Error("CONTROL_REVOKED: 当前任务没有有效页面控制权");
 }
 function scheduleControlBanner(tabId,info) {
@@ -216,39 +255,53 @@ async function handleControl(sock,msg) {
   const incoming=msg.lease,tabId=incoming?.tabId;
   if(!Number.isInteger(tabId))return send(sock,{type:"controlAck",id:msg.id,ok:false,error:"INVALID_TAB"});
   try {
-    let tab;
-    try {tab=await chrome.tabs.get(tabId);}catch(error) {
-      if(msg.action==="inspect")return send(sock,{type:"controlAck",id:msg.id,ok:true,snapshot:{tab:null,control:null,blocked:false,running:0}});
-      if(msg.action!=="revoke")throw error;
-      tabControls.delete(tabId);
-      for(const [id,r] of runningControls)if(r.tabId===tabId)runningControls.delete(id);
-      await persistControls();
-      return send(sock,{type:"controlAck",id:msg.id,ok:true,drained:true});
-    }
-    if(msg.action==="inspect")return send(sock,{type:"controlAck",id:msg.id,ok:true,snapshot:sessionSnapshot(tab,incoming.owner)});
-    const existing=tabControls.get(tabId);
-    if(msg.action==="revoke") {
-      if(existing?.id===incoming.id)await revokeLocal(tabId,incoming.reason || "revoked");
+    if(msg.action==="inspect" || msg.action==="revoke") {
+      if(msg.action==="revoke"){
+        for(const grant of installingControls)if(grant.tabId===tabId && grant.id===incoming.id)installingControls.delete(grant);
+        // Fence the matching generation before even the async tabs.get() needed to confirm drain.
+        const current=tabControls.get(tabId);if(current?.id===incoming.id)current.state="stopping";
+      }
+      let tab;
+      try {tab=await chrome.tabs.get(tabId);}catch {
+        if(msg.action==="inspect")return send(sock,{type:"controlAck",id:msg.id,ok:true,snapshot:{tab:null,control:null,blocked:false,running:0}});
+        tabControls.delete(tabId);
+        for(const [id,r] of runningControls)if(r.tabId===tabId)runningControls.delete(id);
+        await persistControls();return send(sock,{type:"controlAck",id:msg.id,ok:true,drained:true});
+      }
+      if(msg.action==="inspect") {
+        checkTaskWindow(taskWindows.get(incoming.owner),tab.windowId);
+        return send(sock,{type:"controlAck",id:msg.id,ok:true,snapshot:sessionSnapshot(tab,incoming.owner)});
+      }
+      // Releasing an old lease must still work when the user has moved its tab out of scope.
+      if(tabControls.get(tabId)?.id===incoming.id)await revokeLocal(tabId,incoming.reason || "revoked");
       const drained=![...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId===incoming.id);
       return send(sock,{type:"controlAck",id:msg.id,ok:true,drained});
     }
     if(!["grant","renew"].includes(msg.action))throw new Error("INVALID_CONTROL_ACTION");
-    if(blockedOwners.get(tabId)?.has(incoming.owner))throw new Error("CONTROL_STOPPED: 用户已终止该任务");
-    if(msg.action==="renew" && (!existing || existing.id!==incoming.id || existing.owner!==incoming.owner || existing.expiresAt<=Date.now()))
-      throw new Error("CONTROL_REVOKED: 扩展租约已失效，需要重新申请");
-    if(existing && (existing.id!==incoming.id || existing.state==="stopping"))throw new Error("TAB_OCCUPIED: 旧任务尚未结束");
-    if([...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId!==incoming.id))throw new Error("CONTROL_STOPPING");
-    controlInstance=msg.instanceId;
-    const installed={...incoming,state:"active"};
-    tabControls.set(tabId,installed);
-    await persistControls();
-    // Observe before granting page commands, without depending on DOM injection.
-    if(typeof ensureNativeDialogObserver==="function")await ensureNativeDialogObserver(tabId);
-    await updateControlUI(tabId);
-    if(tabControls.get(tabId)!==installed || installed.state!=="active" || blockedOwners.get(tabId)?.has(incoming.owner))
-      throw new Error("CONTROL_REVOKED: 同步期间控制权已变化");
+    installingControls.add(incoming);
+    const tab=await useTaskWindow(incoming.owner,incoming.id,async bound=>{
+      const tab=await chrome.tabs.get(tabId),existing=tabControls.get(tabId);
+      if(!installingControls.has(incoming) || incoming.expiresAt<=Date.now())throw new Error("CONTROL_REVOKED: 等待期间控制申请已撤销或过期");
+      checkTaskWindow(bound,tab.windowId);
+      if(blockedOwners.get(tabId)?.has(incoming.owner))throw new Error("CONTROL_STOPPED: 用户已终止该任务");
+      if(msg.action==="renew" && (!existing || existing.id!==incoming.id || existing.owner!==incoming.owner || existing.expiresAt<=Date.now()))
+        throw new Error("CONTROL_REVOKED: 扩展租约已失效，需要重新申请");
+      if(existing && (existing.id!==incoming.id || existing.state==="stopping"))throw new Error("TAB_OCCUPIED: 旧任务尚未结束");
+      if([...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId!==incoming.id))throw new Error("CONTROL_STOPPING");
+      controlInstance=msg.instanceId;
+      const installed={...incoming,windowId:tab.windowId,state:"active"};
+      tabControls.set(tabId,installed);await persistControls();
+      if(typeof ensureNativeDialogObserver==="function")await ensureNativeDialogObserver(tabId);
+      await updateControlUI(tabId);
+      if(tabControls.get(tabId)!==installed || installed.state!=="active" || blockedOwners.get(tabId)?.has(incoming.owner))
+        throw new Error("CONTROL_REVOKED: 同步期间控制权已变化");
+      return tab;
+    });
+    // The first binding persists asynchronously; a stop during that write still wins over the acknowledgement.
+    if(!activeControl(tabId,incoming.owner,incoming.id))throw new Error("CONTROL_REVOKED: 确认前控制权已变化");
     send(sock,{type:"controlAck",id:msg.id,ok:true,drained:false,snapshot:sessionSnapshot(tab,incoming.owner)});
   } catch(error) {send(sock,{type:"controlAck",id:msg.id,ok:false,error:error.message});}
+  finally {installingControls.delete(incoming);}
 }
 async function controlTick() {
   await controlReady;
@@ -257,6 +310,8 @@ async function controlTick() {
   }
 }
 async function documentChanged(tabId) {
+  // Chrome reports navigations for the whole profile. Do not inject into unrelated user tabs.
+  if(!tabControls.has(tabId) && !blockedOwners.has(tabId) && ![...runningControls.values()].some(r=>r.tabId===tabId))return;
   try {
     const current=await chrome.scripting.executeScript({target:{tabId,allFrames:true},func:()=>true});
     const ids=new Set(current.map(r=>r.documentId));

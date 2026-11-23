@@ -1,6 +1,76 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BridgeClient} from "../lib/runtime.js";
+import {main as cli} from "../examples/cli.mjs";
+
+// A mixed install must not quietly use the old foreground-window behavior for any task operation.
+test("a protocol-3 bridge without window affinity is rejected before any grant, inventory or open",async ctx=>{
+  const client=new BridgeClient({autoStart:false}),paths=[];
+  const legacy={version:"1.6.2",protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1"]};
+  ctx.mock.method(globalThis,"fetch",async url=>{
+    const path=new URL(url).pathname;paths.push(path);
+    return Response.json(path==="/api/status"?{ok:true,connected:true,...legacy,extension:legacy}:{error:"unexpected legacy request",code:"UNSCOPED_CALL"},
+      {status:path==="/api/status"?200:400});
+  });
+  try {
+    for(const [name,args] of [["browser_open",{url:"about:blank"}],["browser_read",{tabId:3}],["browser_tabs",{}],
+      ["browser_ensure_session",{tabId:3}],["browser_search",{query:"fixture"}]]) {
+      await assert.rejects(client.run(name,{...args,agentId:"window-test"}),err=>err.code==="UPGRADE_REQUIRED");
+    }
+    assert.ok(paths.every(p=>p==="/api/status"));
+  }finally{client.close();}
+});
+
+test("CLI HTML and raw page operations refuse an old bridge; diagnostics and releases remain available",async ctx=>{
+  const paths=[],legacy={version:"1.6.2",protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1"]};
+  const previous=process.env.DSH_AGENT_ID;process.env.DSH_AGENT_ID="cli-window-review";
+  ctx.mock.method(console,"log",()=>{});
+  ctx.mock.method(globalThis,"fetch",async url=>{
+    const path=new URL(url).pathname;paths.push(path);
+    return Response.json(path==="/api/status"?{ok:true,connected:true,...legacy,extension:legacy}:{html:"fixture",released:true});
+  });
+  try {
+    for(const argv of [["read","3","--html"],["raw","GET","/api/tabs/3/content"],["raw","POST","/api/tabs",'{"url":"about:blank"}']])
+      await assert.rejects(cli(argv),e=>e.code==="UPGRADE_REQUIRED");
+    assert.deepEqual(paths,["/api/status","/api/status","/api/status"]);
+    await cli(["raw","GET","/api/requests/existing"]);
+    await cli(["raw","POST","/api/sessions",'{"action":"release","sessionId":"existing"}']);
+    assert.deepEqual(paths.slice(3),["/api/requests/existing","/api/sessions"]);
+  }finally{if(previous===undefined)delete process.env.DSH_AGENT_ID;else process.env.DSH_AGENT_ID=previous;}
+});
+
+test("CLI open honors the first explicit window and rejects malformed flags before contacting Chrome",async ctx=>{
+  const opened=[],current={version:"1.7.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1"]};
+  ctx.mock.method(console,"log",()=>{});
+  ctx.mock.method(globalThis,"fetch",async (url,options)=>{
+    if(new URL(url).pathname==="/api/status")return Response.json({connected:true,...current,extension:current});
+    opened.push(JSON.parse(options.body));return Response.json({id:99,windowId:7});
+  });
+  const run=flag=>cli(["open","about:blank","--agentId=window-flag-test",flag]);
+  await run("--windowId=7");assert.deepEqual(opened,[{url:"about:blank",active:false,windowId:7}]);
+  for(const bad of ["--windowId","--windowId=","--windowId=bad","--windowId=-1","--windowId=2147483648"])
+    await assert.rejects(run(bad),/windowId/);
+  assert.equal(opened.length,1);
+});
+
+// A slow search navigation may be polled, but never inject into a modal or re-acquire after user stop.
+test("search waits without DOM activity on a stopped or modal-blocked initial navigation",async()=>{
+  for(const [snapshot,code] of [[{canRead:false,reason:"CONTROL_STOPPED"},"CONTROL_STOPPED"],
+    [{canRead:true,dialog:{known:true,active:{type:"alert",blank:true}}},"NATIVE_DIALOG_OPEN"]]){
+    const client=new BridgeClient({autoStart:false}),paths=[];
+    client.request=async(_method,path)=>{
+      paths.push(path);
+      if(path==="/api/tabs")return {id:9,url:"",status:"loading",control:{sessionId:"test"}};
+      if(path==="/api/sessions")return snapshot;
+      throw Error("unexpected DOM operation");
+    };
+    try {
+      await assert.rejects(client.search({query:"fixture"},{owner:"task",deadline:Date.now()+3000}),
+        err=>err.code===code && err.details?.preserved===true && err.details.tabId===9);
+      assert.deepEqual(paths,["/api/tabs","/api/sessions"]);
+    }finally{client.close();}
+  }
+});
 
 // Node's DOMException exposes numeric legacy codes; agent errors need stable string codes and honest uncertainty.
 for(const scenario of [

@@ -1,12 +1,12 @@
 # Bridge 协议 3
 
-适用于 bridge/扩展 1.6.2。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
+适用于 bridge/扩展 1.7.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
 
 ## 请求与错误
 
 可选请求头：Authorization: Bearer <DSH_BRIDGE_TOKEN>；X-DSH-Request-Id；X-DSH-Deadline（Unix 毫秒）；X-DSH-Session。
 
-页面动作及会话 API 必须带 X-DSH-Owner（稳定任务凭据，16–160 位字母数字或 _ . : -）；可带 URL 编码的 X-DSH-Agent-Name。status/tabs 无需 owner。请求结果查询校验原请求 owner。不是只检查 sessionId。
+标签列表、页面动作及会话 API 必须带 X-DSH-Owner（稳定任务凭据，16–160 位字母数字或 _ . : -）；可带 URL 编码的 X-DSH-Agent-Name。GET /api/status 无需 owner。请求结果查询校验原请求 owner，不是只检查 sessionId。
 
 所有动作都有端到端期限，默认 60 秒，上限 120 秒，包含排队和等待扩展。5 分钟是页面控制保持时间，不是动作时限。写队列最多 100 项；过期/取消的尚未执行任务立即从队列移除并失败，不必等被弹窗暂停的 FIFO 队首恢复。已发送任务超时或断线可能已经生效，返回 state=unknown；不会自动重放。
 
@@ -16,6 +16,10 @@
 |---|---|
 | AGENT_ID_REQUIRED | 缺少稳定任务身份；为同一任务的调用提供一致 agentId，不共享其他任务的身份 |
 | TAB_OCCUPIED | 其他任务占用页面；在入队前拒绝，不排队接管，不换身份抢占 |
+| WINDOW_SCOPE_MISMATCH | 目标不在本任务已绑定的窗口；用同一身份列出绑定窗口内的标签，不改身份重试 |
+| WINDOW_SCOPE_CLOSED | 原窗口已关闭；开页不会回退到当前窗口。需要不同窗口时先与用户确认 |
+| WINDOW_SCOPE_STORAGE_FAILED | 扩展未能持久保存首次窗口，不确认控制；若为新开标签，请核对返回的标签号和请求状态，不重放开页 |
+| SEARCH_NAVIGATION_TIMEOUT | 新搜索标签的首个页面迟迟未就绪；保留该标签，按返回的标签号和会话状态核验，不自动重开 |
 | CONTROL_STOPPED | 用户已停止该任务；须由用户允许恢复，agent 不得绕过 |
 | CONTROL_STOPPING | 旧操作尚未结束或撤销尚未确认；等待实际 drain，不能仅按到期时间交接 |
 | SESSION_EXPIRED、CONTROL_REVOKED | 旧控制会话失效；先查询 session status，仅在允许时 ensure，不重放旧动作 |
@@ -47,9 +51,9 @@
 
 GET /api/status 返回 ok、version、protocolVersion、instanceId、connected、extension、capabilities、connectionGeneration、expectedExtensionVersion、lastHeartbeatAt、heartbeatAgeMs、reconnects、uptimeSec、pending、queuedWrites，以及 controlPolicy（leaseMs=300000、idleMs=300000、renewIntervalMs=20000）。connected 基于 socket 与心跳，不只是 readyState。
 
-GET /api/tabs 返回数组，字段 id/windowId/index/title/url/active/pinned/status，默认没有 favicon。GET /api/tabs/active 返回最后聚焦窗口的活动标签页。
+GET /api/tabs 返回数组，字段 id/windowId/index/title/url/active/pinned/status，默认没有 favicon。带身份首次发现可见窗口但不绑定；绑定后只列本窗口。GET /api/tabs/active 在绑定前查询最后聚焦窗口，绑定后查询原窗口的活动标签。会话状态中的 boundWindowId 表示已确认的窗口。
 
-POST /api/tabs 接收 {url,active?,windowId?}，active 默认 false。DELETE /api/tabs/:id 关闭标签页。POST /api/tabs/:id/navigate 接收 {url}，只说明导航请求已接受，用 wait 验证就绪。
+POST /api/tabs 接收 {url,active?,windowId?}，active 默认 false。首次成功开页或控制已有标签都会绑定其真实窗口；后续 open 和内置搜索即使不传 windowId 也沿用它。已受控标签被拖到其他窗口时撤销其租约；已派发的页面脚本不会因此回滚。DELETE /api/tabs/:id 关闭标签页。POST /api/tabs/:id/navigate 接收 {url}，只说明导航请求已接受，用 wait 验证就绪。
 
 ## DOM 动作
 

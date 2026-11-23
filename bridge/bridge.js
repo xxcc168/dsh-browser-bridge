@@ -38,6 +38,8 @@ function checkContext(ctx) {
 }
 function syncControl(lease,action) {
   if(!healthy() || extInfo?.protocolVersion!==3)return Promise.reject(error("EXTENSION_UNAVAILABLE","需要在线的协议 3 扩展",503));
+  // A partial upgrade can still release old work, but must not grant an unscoped lease.
+  if(["grant","renew"].includes(action) && !extInfo.capabilities?.includes("task-window-v1"))return Promise.reject(error("UPGRADE_REQUIRED","请重载支持任务窗口绑定的扩展",409));
   const id=randomUUID(),socket=extSocket;
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{controlRequests.delete(id);reject(error("CONTROL_SYNC_TIMEOUT","控制状态同步未确认",504,false));},5000);
@@ -79,8 +81,10 @@ wss.on("connection",sock=>{
       if(msg.ok) request.finish(null,msg.data);
       else {
         const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
-        const uncertain=request.write && /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || "");
-        request.finish(error(code,msg.error || "扩展执行失败",502,!uncertain));
+        // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
+        const uncertain=WRITE_ACTIONS.has(request.action) && (code==="WINDOW_SCOPE_STORAGE_FAILED" ||
+          (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
+        request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }
     } else if(sock===extSocket && msg.type==="hello") {
       extInfo=msg.info || {};lastPongAt=Date.now();log("扩展已连接",extInfo.version || "?");
@@ -129,6 +133,7 @@ async function sendCommand(action,params,ctx) {
   if(!ACTIONS.has(action)) throw error("INVALID_ACTION",action);
   const sock=await waitForExtension(ctx);
   if(sock.readyState!==1) throw disconnected();
+  if(action!=="ping" && !extInfo?.capabilities?.includes("task-window-v1"))throw error("UPGRADE_REQUIRED","旧扩展不能限制任务窗口，请重载扩展",409);
   if(ctx.tabId!==undefined && extInfo?.protocolVersion!==3)
     throw error("EXTENSION_UPGRADE_REQUIRED","请重载 Chrome 扩展以启用独占控制",409);
   if(action==="screenshot") {
@@ -151,7 +156,7 @@ async function sendCommand(action,params,ctx) {
       pending.delete(id);clearTimeout(timer);ctx.signal.removeEventListener("abort",abort);
       err?reject(err):resolve(data);
     };
-    pending.set(id,{socket:sock,finish,write:WRITE_ACTIONS.has(action)});
+    pending.set(id,{socket:sock,finish,action});
     timer=setTimeout(()=>finish(error("COMMAND_TIMEOUT","已发送命令的结果未知",504,false)),Math.max(1,timeout));
     ctx.signal.addEventListener("abort",abort,{once:true});
     if(ctx.signal.aborted) return abort();
@@ -178,9 +183,13 @@ async function perform(action,body,ctx) {
   if(action==="listTabs")return result.map(t=>({...t,control:controls.public(controls.leases.get(t.id))}));
   if(action==="close")controls.closeTab(ctx.tabId);
   if(action==="open") {
-    const l=controls.admit(result.id,ctx.owner,ctx.ownerName,undefined,{provisionalId:ctx.openLeaseId});
-    await l.ready;
-    return {...result,control:controls.public(l)};
+    try {
+      const l=controls.admit(result.id,ctx.owner,ctx.ownerName,undefined,{provisionalId:ctx.openLeaseId});
+      await l.ready;return {...result,control:controls.public(l)};
+    }catch(err){
+      // Creation was acknowledged; a lost or refused final grant cannot turn it into a safe-to-repeat failure.
+      throw error(err.code || "CONTROL_SYNC_FAILED",`标签 ${result.id} 已创建但控制未确认：${err.message}；勿重放开页`,err.statusCode || 409,false);
+    }
   }
   return result;
 }
@@ -209,12 +218,12 @@ async function batch(body,ctx) {
 }
 function statusJson() {
   return {ok:true,version:VERSION,protocolVersion:3,instanceId,connected:healthy(),extension:extInfo,
-    capabilities:["atomic-session-v1","native-dialog-v1"],connectionGeneration,expectedExtensionVersion:EXTENSION_VERSION,
+    capabilities:["atomic-session-v1","native-dialog-v1","task-window-v1"],connectionGeneration,expectedExtensionVersion:EXTENSION_VERSION,
     lastHeartbeatAt:lastPongAt || null,heartbeatAgeMs:lastPongAt?Date.now()-lastPongAt:null,reconnects,
     uptimeSec:Math.round((Date.now()-startedAt)/1000),port:PORT,pending:pending.size,queuedWrites:writeQueue.size,controlledTabs:controls.leases.size,
     controlPolicy:{...controlPolicy,leaseMs:controls.leaseMs,idleMs:controls.idleMs}};
 }
-function supportsSessions() {return healthy() && extInfo?.protocolVersion===3 && extInfo?.capabilities?.includes("atomic-session-v1");}
+function supportsSessions() {return healthy() && extInfo?.protocolVersion===3 && extInfo?.capabilities?.includes("atomic-session-v1") && extInfo.capabilities.includes("task-window-v1");}
 function sessionView(tabId,owner,sessionId,confirmation) {
   const now=Date.now(),l=controls.leases.get(tabId),snapshot=confirmation?.snapshot;
   const verified=!!(supportsSessions() && snapshot && confirmation.connectionGeneration===connectionGeneration);
@@ -241,7 +250,7 @@ function sessionView(tabId,owner,sessionId,confirmation) {
   return {tabId,connected:healthy(),verified,observedAt:now,instanceId,connectionGeneration,
     versions:{bridge:VERSION,extension:extInfo?.version || null,expectedExtension:EXTENSION_VERSION,
       extensionMatches:extInfo?.version===EXTENSION_VERSION},
-    tab:verified?snapshot.tab:null,tabGeneration:verified?snapshot.tab?.generation || null:null,
+    tab:verified?snapshot.tab:null,boundWindowId:verified?snapshot.boundWindowId ?? null:null,tabGeneration:verified?snapshot.tab?.generation || null:null,
     controlGeneration:current?.id || null,
     currentOwner:currentOwner?{id:createHash("sha256").update(currentOwner).digest("hex").slice(0,16),
       agentName:current.agentName || current.name,isCurrentTask:currentOwner===owner}:null,
@@ -253,6 +262,9 @@ function sessionView(tabId,owner,sessionId,confirmation) {
       automaticRetryAllowed:false}};
 }
 function recoveryDetails(code,tabId,owner,state,requestId,confirmation) {
+  // These are definitive scope refusals, not failures which a new tab lease could fix.
+  if(state!=="unknown" && (code==="WINDOW_SCOPE_MISMATCH" || code==="WINDOW_SCOPE_CLOSED"))return {recovery:{
+    action:code==="WINDOW_SCOPE_CLOSED"?"ask_user":"use_bound_window",automaticRetryAllowed:false}};
   const control=Number.isInteger(tabId) && owner?sessionView(tabId,owner,undefined,confirmation):null;
   return {...(control?{session:control}:{}),recovery:state==="unknown"?
     {action:"inspect_request_and_page",tool:"browser_request_status",requestId,automaticRetryAllowed:false,
@@ -413,7 +425,8 @@ const server=http.createServer(async(req,res)=>{
     const sessionId=req.headers["x-dsh-session"] || "";
     const signature=createHash("sha256").update(JSON.stringify([req.method,url.pathname,params,sessionId,owner])).digest("hex");
     cleanup();
-    if(!["listTabs","getActive","ping"].includes(action))controls.assertOwner(owner);
+    // Even inventory needs the task identity to select the correct window; status stays public.
+    if(action!=="ping")controls.assertOwner(owner);
     if((action==="open" || tabId!==undefined) && extInfo?.protocolVersion!==3)throw error("EXTENSION_UPGRADE_REQUIRED","需要协议 3 扩展，请在 Chrome 中重载",409);
     let record=records.get(requestId);
     if(record) {

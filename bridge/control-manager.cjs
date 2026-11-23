@@ -42,8 +42,12 @@ class ControlManager {
       if(this.leases.get(tabId)!==l || l.state!=="acquiring")throw problem("CONTROL_STOPPED","获取期间控制已被撤销");
       l.state="active";l.confirmation=reply;return l;
     }).catch(err=>{
-      // A lost grant acknowledgement is not proof the extension did not install it.
-      if(this.leases.get(tabId)===l)this.revoke(l,"grant_failed");
+      if(this.leases.get(tabId)===l) {
+        // The extension checks the window before installing a fresh grant. A refusal needs no drain;
+        // provisional opens and lost acknowledgements may already have installed control and stay fenced.
+        if(l.state==="acquiring" && !provisionalId && err.definitive && err.code==="WINDOW_SCOPE_MISMATCH")this.leases.delete(tabId);
+        else this.revoke(l,"grant_failed");
+      }
       throw err;
     });
     l.ready.catch(()=>{});

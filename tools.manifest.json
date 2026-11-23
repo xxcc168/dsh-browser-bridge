@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -22,6 +22,7 @@
     ]
   },
   "constraints": [
+    "同一任务首个成功控制的标签确定窗口；列举不绑定，开页和搜索继承绑定窗口，不随前台变化或自动跨窗。",
     "页面首次操作原子获取任务级独占控制，其他 owner 立即拒绝，不进入队列。",
     "MCP/CLI 必须提供稳定任务 agentId 或宿主身份；DSH 使用 exec.agent。sessionId 不能替代 owner。",
     "300 秒租约，20 秒客户端续租；无执行中操作且 300 秒无页面活动后回收。连接心跳不重置空闲期限。",
@@ -49,13 +50,21 @@
     {
       "name": "browser_tabs",
       "title": "列出标签页",
-      "description": "列出标签页；默认不返回图标",
+      "description": "按任务列出标签页及窗口；首次控制前可发现各窗口，绑定后仅列出固定窗口",
       "inputSchema": {
         "type": "object",
         "properties": {
           "activeOnly": {
             "type": "boolean",
             "description": "只列活动标签页"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "本任务稳定且唯一的标识；与后续页面操作相同，宿主已提供身份时可省略"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称，不作为身份凭据"
           }
         },
         "required": [],
@@ -69,7 +78,7 @@
     {
       "name": "browser_open",
       "title": "打开标签页",
-      "description": "打开标签页；默认后台打开",
+      "description": "打开标签页，默认后台；绑定后固定在任务首个受控标签所在窗口",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -85,7 +94,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "目标窗口"
+            "description": "首个标签可指定目标窗口；绑定后传其他窗口会被拒绝"
           },
           "requestId": {
             "type": "string",

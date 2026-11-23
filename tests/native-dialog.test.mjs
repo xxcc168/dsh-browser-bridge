@@ -20,7 +20,7 @@ function setup({enabled=true,permitted=true}={}) {
         },
         onEvent:{addListener:listener=>eventListeners.push(listener)},
         onDetach:{addListener:listener=>detachListeners.push(listener)}},
-      tabs:{get:async id=>({id,url:"https://fixture.test/",title:"Fixture"}),query:async()=>[]},
+      tabs:{get:async id=>({id,windowId:1,url:"https://fixture.test/",title:"Fixture"}),query:async()=>[]},
       action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{},setTitle:async()=>{}},
       scripting:{executeScript:async options=>{
         injections.push(options);return [{documentId:"fixture-document",frameId:0,result:true}];
@@ -57,9 +57,24 @@ test("activate returns the post-update active tab snapshot",async()=>{
   fixture.context.chrome.windows={update:async(windowId,options)=>{
     assert.equal(windowId,7);assert.equal(options.focused,true);
   }};
-  const result=await fixture.context.runCommand({action:"activate",tabId:1});
+  await fixture.grant();
+  const result=await fixture.context.runCommand({action:"activate",tabId:1,leaseId:fixture.lease.id,owner:fixture.lease.owner});
   assert.equal(result.active,true);
   assert.equal(result.windowId,7);
+});
+
+// Tab creation is a side effect: stopping a provisional lease must not return a successful open or replay it.
+test("first open stopped while saving its window leaves the created tab uncontrolled",async()=>{
+  const e=setup({enabled:false});await e.get("controlReady");let enter,unblock,creates=0;
+  const entered=new Promise(resolve=>{enter=resolve;}),paused=new Promise(resolve=>{unblock=resolve;});
+  e.context.chrome.tabs.create=async()=>{creates++;return {id:9,windowId:7};};
+  e.context.chrome.storage.session.set=async value=>{
+    if(value.dshTaskWindows && enter){enter();enter=null;await paused;}
+  };
+  const open=e.context.runCommand({action:"open",owner:e.lease.owner,provisionalId:"first-open"});
+  await entered;const stop=e.context.revokeLocal(9,"user_stopped",true);unblock();
+  await assert.rejects(open,/CONTROL_REVOKED/);await stop;
+  assert.equal(creates,1);assert.equal(e.get("tabControls.has(9) || taskWindows.has('owner-A')"),false);
 });
 
 // Empty message is still a real active alert; it is never equivalent to no dialog.
