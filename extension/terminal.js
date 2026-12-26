@@ -71,13 +71,20 @@ async function runTerminal(cmd,tab){
 
 // Bindings live only in this worker. A lease, policy or navigation change also discards pending approvals.
 const terminalBindings=new Map(),terminalPages=new Set();
+// A component binding can disappear while its unsubmitted line stays on the host.
+// Keep only the lease identity, never command text or a reusable approval, until control ends.
+const unresolvedTerminalLines=new Map();
 function dropTerminalBinding(id){
+  const b=terminalBindings.get(id);
+  if(b && (b.uncertain || b.delivery || b.textInFlight))
+    unresolvedTerminalLines.set(id,b.leaseId);
   terminalBindings.delete(id);
   if(pendingFiles.get(id)?.bindingId)dropFile(id);
   if(downloadWatches.get(id)?.bindingId)void stopDownload(id);
 }
 cleanupHooks.add((id,reason)=>{
   dropTerminalBinding(id);
+  if(reason==="release" || reason==="removed")unresolvedTerminalLines.delete(id);
   if(reason==="removed" || reason==="navigation")terminalPages.delete(id);
 });
 // A terminal output grant covers only the dedicated bounded, redacting read. A generic extract could include secrets.
@@ -191,7 +198,8 @@ async function bindTerminal(cmd,tab){
   const old=terminalBindings.get(tab.id);
   if(old)expireTerminalReview(old);
   // A rejected or edited line is still in the terminal. Binding again cannot silently clear this stop.
-  if(old?.uncertain && old.owner===cmd.owner && old.leaseId===cmd.leaseId)
+  if(unresolvedTerminalLines.get(tab.id)===cmd.leaseId ||
+     (old?.uncertain && old.owner===cmd.owner && old.leaseId===cmd.leaseId))
     throw Error("TERMINAL_OUTPUT_UNCERTAIN: 请人工核验当前行并结束本次控制");
   if(old && old.expiresAt>Date.now() && (old.review || old.sending || old.delivery))
     throw Error("TERMINAL_REVIEW_PENDING: 有待确认的终端输入");

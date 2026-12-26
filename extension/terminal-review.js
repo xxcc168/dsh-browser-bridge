@@ -250,6 +250,8 @@ async function dispatchTerminalReview(cmd,tab,b,r){
     checkTerminalEdit(b,view,r.editTicket);
     if(r.expiresAt<=Date.now() || (r.kind==="enter" && r.deliveryId!==b.delivery?.id))throw Error("TERMINAL_APPROVAL_EXPIRED");
     if(r.kind==="text"){
+      // A policy refresh can invalidate the binding before the browser acknowledges this input.
+      b.textInFlight=true;
       dispatched=true;await debugCommand(token,"Input.insertText",{text:r.text});
       return await confirmTerminalEcho(cmd,tab,b,snap,r);
     }
@@ -274,5 +276,5 @@ async function dispatchTerminalReview(cmd,tab,b,r){
     }
     b.uncertain=true;
     throw Error("TERMINAL_DELIVERY_UNKNOWN: 终端可能已收到，请人工核验，禁止自动补发");
-  }finally{b.sending=false;await releaseDebugger(token);}
+  }finally{b.textInFlight=false;b.sending=false;await releaseDebugger(token);}
 }

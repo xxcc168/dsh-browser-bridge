@@ -161,6 +161,17 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     await operation("bind",{frameId,documentId,topDocumentId:state.documentId},"TERMINAL_OUTPUT_UNCERTAIN");
     assert.deepEqual(await counts(),[1,0]);
     console.log("PASS prefill · rejection sends no Enter, no erasure and no rebinding over an unresolved line");
+    // Saving the same permissions drops the component binding, but not the line that reached the terminal.
+    const held=(await call("session_status",{tabId})).sessionId;
+    await popup(({grant})=>grant(tabId,"standard",permissions,"lease"));
+    await call("activate",{tabId});await focus();
+    assert.equal((await call("session_status",{tabId})).sessionId,held);
+    await operation("bind",{frameId,documentId,topDocumentId:state.documentId},"TERMINAL_OUTPUT_UNCERTAIN");
+    assert.deepEqual(await counts(),[1,0]);
+    await reset();
+    assert.equal((await status()).blocked,false);
+    assert.notEqual((await call("session_status",{tabId})).sessionId,held);
+    console.log("PASS H1 · unresolved input survives policy save, cleared only with operator reset and a new lease");
   }finally{
     await call("close",{tabId});
     const end=await call("status");
