@@ -1,6 +1,6 @@
 # DSH 插件维护
 
-推荐通过 DSH 的 @deepseek-ai/dsh-mcp-client 连接本项目 examples/mcp-server.mjs。共享 27 个工具，不需要在 profile dependencies 中再安装旧版原生插件。宿主缺少任务元数据时，调用者仍须按 README 传稳定 agentId。
+推荐通过 DSH 的 @deepseek-ai/dsh-mcp-client 连接本项目 examples/mcp-server.mjs。共享 34 个工具，不需要在 profile dependencies 中再安装旧版原生插件。宿主缺少任务元数据时，调用者仍须按 README 传稳定 agentId。
 
 在 profile 的 cordis.patch.yml 合并以下条目，保留其余配置，并将 `C:/path/to/dsh-browser-bridge` 替换为实际项目绝对路径：
 
@@ -27,3 +27,7 @@
 输出：文本采用结构化短 JSON；截图保存 PNG 并返回 imagePath，不把 Base64 文本发送到模型。通过 DSH_BRIDGE_ARTIFACT_DIR 配置截图存放目录。控制权按 exec.agent 对象身份映射到独立 owner；同一任务可自动续用会话，不能跨任务继承。没有宿主身份时必须显式传稳定 agentId。
 
 首次调用见 [README](../README.md#第一个端到端调用)，链路关系见 [架构说明](architecture.md)，版本变化见 [CHANGELOG](../CHANGELOG.md)。生产业务流程应在本地 /test 通过后再使用。
+
+## 增强操作
+
+首次接入请检查 `browser_status` 的三端版本与 `negotiatedCapabilities`，再用 `browser_session_status` 查看目标的站点许可。按[授权与任务交接](enhanced.md)选择所需能力。宿主提供稳定的 `exec.agent` 才能复用租约，任务结束时显式调用 `browser_session` 的 `finish`。客户端意外退出只触发租约清理，不会回收页面。

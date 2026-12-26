@@ -222,3 +222,17 @@ test("a user stop during control synchronization cannot produce an active acknow
   await e.control("inspect",lease);
   assert.equal(e.messages.at(-1).snapshot.blocked,true);
 });
+
+test("a surviving bridge can restore a window restriction after reload, but cannot move an existing binding",async()=>{
+  const e=setup();await e.ready();
+  e.context.chrome.tabs.get=async id=>({id,windowId:id});
+  const restricted=(id,boundWindowId)=>e.context.handleControl(e.context.ws,{id:"scope",action:"grant",
+    lease:{...lease,tabId:id},boundWindowId,instanceId:"bridge"});
+  await restricted(2,1);
+  assert.match(e.messages.at(-1).error || "",/WINDOW_SCOPE_MISMATCH/);
+  assert.equal(e.get("tabControls.size"),0);
+  await restricted(1,1);assert.equal(e.messages.at(-1).ok,true);
+  await restricted(2,2);
+  assert.match(e.messages.at(-1).error || "",/WINDOW_SCOPE_MISMATCH/);
+  assert.equal(e.get("taskWindows.get('owner-A')"),1);
+});

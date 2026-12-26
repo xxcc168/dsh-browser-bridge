@@ -27,6 +27,7 @@ export async function main(argv=process.argv.slice(2)) {
       if(cmd==="tabs")args.activeOnly=rest.includes("--active");
       if(cmd==="open") {
         args.url=pos[0];args.active=rest.includes("--active");
+        if(rest.includes("--temporary"))args.temporary=true;
         // An explicit first window must not silently fall back to the user's foreground window.
         const windowId=flag("windowId");
         if(rest.includes("--windowId") || (windowId!==undefined && !/^\d+$/.test(windowId)))

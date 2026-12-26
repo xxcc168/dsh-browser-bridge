@@ -1,12 +1,27 @@
 // The foreground captureVisibleTab path stays unchanged unless the caller explicitly requests another mode.
 const viewportSlots=new Map(),viewportWarnings=new Map(),viewportClosing=new Map();
+// Persist only the original dimensions until a readback succeeds. Coordinates, CDP tokens,
+// screenshot data and positive permissions never cross worker generations.
+const viewportRecovery=new Map();
+// A full extension reload also clears storage.session. Keep a recovery hint for live tabs only.
+const viewportReady=Promise.all([chrome.storage.local.get({dshViewportRecovery:[]}),chrome.storage.session.get({dshViewportRecovery:[]})]).then(async states=>{
+  for(const [id,basis] of new Map(states.flatMap(s=>s.dshViewportRecovery || [])))if(await chrome.tabs.get(id).catch(()=>null)){
+    viewportRecovery.set(id,basis);viewportWarnings.set(id,basis);
+  }
+});
+function rememberViewport(id,basis) {
+  if(basis)viewportRecovery.set(id,{width:basis.width,height:basis.height,dpr:basis.dpr});
+  else if(!viewportRecovery.delete(id))return;
+  const state={dshViewportRecovery:[...viewportRecovery]};
+  return Promise.all([chrome.storage.session.set(state),chrome.storage.local.set(state)]);
+}
 featureGroups.set("capture",{label:"后台与整页截图",read:true,capability:"capture-v1"});
 featureGroups.set("viewport",{label:"临时视口",capability:"viewport-v1"});
 enhancedActions.set("screenshot",{group:"capture",read:true,
   match:cmd=>cmd.mode!==undefined && cmd.mode!=="foreground",run:capturePageImage});
 enhancedActions.set("viewport",{group:"viewport",read:false,run:configureViewport});
 cleanupHooks.add((id,reason)=>{
-  if(reason==="removed"){viewportWarnings.delete(id);viewportSlots.delete(id);return;}
+  if(reason==="removed"){viewportWarnings.delete(id);viewportSlots.delete(id);return rememberViewport(id);}
   if(reason==="detach") {
     const slot=viewportSlots.get(id);
     if(slot)viewportWarnings.set(id,slot.original);
@@ -147,7 +162,8 @@ function restoreViewport(id,mayRender=false) {
       actual=await waitDimensions(id,slot.token,slot.original,mayRender);
     }catch{/* Unknown restoration must continue to block stale coordinate input. */}
     finally{await releaseDebugger(slot.token);}
-    if(actual)viewportWarnings.delete(id);else viewportWarnings.set(id,slot.original);
+    if(actual){viewportWarnings.delete(id);await rememberViewport(id);}
+    else if(viewportRecovery.has(id))viewportWarnings.set(id,slot.original);
     return {original:slot.original,actual:actual || null,verified:!!actual};
   })().finally(()=>viewportClosing.delete(id));
   viewportClosing.set(id,job);return job;
@@ -158,7 +174,9 @@ async function configureViewport(ctx) {
   const current=await ctx.inject(pageMetrics);
   let slot=viewportSlots.get(id);
   const expected=viewportWarnings.get(id);
-  if(expected && matchesDimensions(current,expected))viewportWarnings.delete(id);
+  if(expected && matchesDimensions(current,expected)) {
+    viewportWarnings.delete(id);await rememberViewport(id);ctx.check();
+  }
   if(cmd.operation==="measure")return {actual:current,original:slot?.original || expected || current,...viewportStatus(id)};
   if(cmd.operation==="reset") {
     if(!slot && viewportWarnings.has(id)) {
@@ -177,6 +195,7 @@ async function configureViewport(ctx) {
   }
   coordinateBases.delete(id);
   try {
+    await rememberViewport(id,slot.original);
     await ctx.send(slot.token,"Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:dpr,mobile:false});
     const actual=await waitDimensions(id,slot.token,{width,height,dpr},true);
     ctx.check();checkDebugger(slot.token);

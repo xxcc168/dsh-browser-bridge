@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.12.0",
+  "version": "2.0.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -107,6 +107,10 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "temporary": {
+            "type": "boolean",
+            "description": "明确标记为临时页。仅可在结束任务时按站点授权尝试回收，默认保留"
           }
         },
         "required": [
@@ -1651,8 +1655,8 @@
     },
     {
       "name": "browser_session",
-      "title": "获取、续期或释放标签页租约",
-      "description": "申请、续期或释放当前任务的独占控制；默认自动申请，空闲自动回收",
+      "title": "管理租约与任务交接",
+      "description": "acquire/renew/release 管理租约。keep 标记当前租约的交付页。finish 交还本任务全部控制，默认保留页面。仅 closeTemporary=true 且已获站点授权才回收仍能确认归属的临时页。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1661,7 +1665,9 @@
             "enum": [
               "acquire",
               "renew",
-              "release"
+              "release",
+              "keep",
+              "finish"
             ],
             "description": "操作"
           },
@@ -1682,6 +1688,26 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "closeTemporary": {
+            "type": "boolean",
+            "description": "finish 时尝试关闭仍符合回收条件的临时页，默认 false"
+          },
+          "keepTabIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "标签页 id"
+            },
+            "description": "结束任务时明确保留的交付页",
+            "minItems": 0,
+            "maxItems": 100
           }
         },
         "required": [

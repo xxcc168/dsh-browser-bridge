@@ -1,6 +1,6 @@
 # Bridge 协议 3
 
-适用于 bridge/扩展 1.7.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
+适用于 bridge/扩展 2.0.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
 
 ## 请求与错误
 
@@ -71,7 +71,7 @@ POST /api/tabs 接收 {url,active?,windowId?}，active 默认 false。首次成�
 - wait：selector、timeout（默认 10000ms，范围 1–30000ms）、state（attached/visible/enabled/hidden/detached）、contains。超时失败，不滚动。
 - evaluate：expression、max，await Promise，按写操作串行；CSP 限制仍有效。
 - frames：列出可注入 frame 的 frameId/documentId/url/title。
-- screenshot：激活目标并捕获可见区域，返回 dataUrl；MCP 渲染 image，DSH/CLI 保存文件。
+- screenshot 的 GET 形式会激活目标并捕获可见区域。POST 可显式使用后台、整页或裁剪。MCP 渲染图片，DSH/CLI 保存文件。
 
 定位支持 CSS，以及 >>> 穿透 open shadow、text=、label=、placeholder=、role=button[name="名称"]。这是明确的 DOM 定位子集，不是完整可访问性树实现。
 
@@ -104,3 +104,22 @@ GET /api/requests/:requestId：查询 queued/dispatched/succeeded/failed/unknown
 ## 本地验收
 
 GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn → extract #result；应得到 clicked: 输入内容。缺失 selector 的 wait 必须返回错误。真实验收前确认 extension.protocolVersion=3。另验证不同 agentId 同页抢占立即失败，手动停止取消旧队列，旧任务不能自动重占。
+
+## 协议 3 的增量能力
+
+所有新标签动作使用 `POST /api/tabs/:id/<action>`，JSON 参数、范围和必填项见 [tools.manifest.json](../tools.manifest.json)。沿用页面控制和任务身份，不接受透传调试命令。操作次序与边界见[增强指南](enhanced.md)。
+
+| 动作 | 用途 | 对应标记 |
+|---|---|---|
+| `observe`、`events` | 启停、按游标读取、关联查询请求 | `observation-v1` |
+| `snapshot`、严格 `wait` | 局部快照、严格稳定性判断 | `snapshot-v1` |
+| 增强 `click/type/key/hover`、`drag` | 输入、编辑器和拖动 | `input-v1`，引用与角色还需 `snapshot-v1` |
+| `screenshot` | `mode=background/full/clip` | `capture-v1` |
+| `viewport` | `operation=measure/set/reset` | `viewport-v1` |
+| `file` | `operation=request/status/apply/cancel/clear` | `files-v1` |
+| `download` | `operation=start/status/stop` | `downloads-v1` |
+| `POST /api/tabs` 的 `temporary` 和 `POST /api/sessions` 的 `keep/finish` | 临时标记、交付、结束 | `handoff-v1` |
+
+`POST /api/sessions` 新增 `action=keep`（指定 `tabId` 和 `sessionId`）及 `action=finish`（任务级，可附 `closeTemporary` 和 `keepTabIds`）。结束操作使用 `X-DSH-Request-Id`，逐页返回 `tabId`、本次交还的 `sessionId`、`disposition`、`reason` 和 `released`。新会话不会因重复收到旧回执而丢失续租。`TASK_FINISHING` 表示正在收尾，禁止插入新的控制申请。`GET /api/requests/:requestId` 返回 `timing`，含纳入控制、排队和扩展执行阶段。截图、节点、事件和下载记录不缓存原文。已交付的临时结果不可使用旧请求号再次领取。
+
+权限不足返回 `SITE_PERMISSION_REQUIRED`。`SITE_READ_ONLY` 和 `SITE_DENIED` 分别表示只读与拒绝。`DEBUGGER_STOPPED` 需用户恢复。`STALE_REFERENCE`、`STALE_COORDINATES`、`OBSERVATION_STALE` 应重新建立上下文。`VIEWPORT_UNCONFIRMED` 需核验尺寸，`INPUT_INTERRUPTED` 和 `FILE_PLACEMENT_UNCONFIRMED` 应先检查页面及业务系统，禁止重复写入。

@@ -1,3 +1,8 @@
+// One-way, fixed-size replay signatures avoid retaining original typed or evaluated text.
+async function digestText(value) {
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
 // Keep each frame below the bridge's existing four MiB message limit.
 // SHA-256 covers the exact canonical base64 sequence and needs no extra browser permission.
 async function sendImage(sock,msg,result,captureEpoch) {
@@ -11,13 +16,12 @@ async function sendImage(sock,msg,result,captureEpoch) {
     if(tabGeneration(msg.command.tabId)!==captureEpoch)throw new Error("STALE_PAGE: 截图后文档或授权发生变化");
     ownsCommand(msg);
   };
-  valid();
+  valid();await checkCaptureOrigins(msg.command.tabId);valid();
   if(chars<=size || !msg.transferId) {
     if(chars>3*1024*1024)throw new Error("UPGRADE_REQUIRED: 请使用支持图片分块的桥接服务");
     return send(sock,{type:"response",id:msg.id,ok:true,data:result});
   }
-  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data));
-  const digest=Array.from(new Uint8Array(hash),value=>value.toString(16).padStart(2,"0")).join("");
+  const digest=await digestText(data);
   const total=Math.ceil(chars/size);
   for(let index=0;index<total;index++) {
     while(sock.bufferedAmount>2*1024*1024){valid();await new Promise(resolve=>setTimeout(resolve,8));}

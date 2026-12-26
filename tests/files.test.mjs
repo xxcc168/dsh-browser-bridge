@@ -69,7 +69,7 @@ async function download(enabled) {
     emit("Page.downloadWillBegin",{guid,url,suggestedFilename:"result.txt",frameId});
     emit("Page.downloadProgress",{guid,state:"completed",totalBytes:12,receivedBytes:12});
   }
-  return {...w,status,item,searched};
+  return {...w,status,item,searched,records};
 }
 test("basic page download events never imply a filesystem path",async()=>{
   const w=await download(false);w.item(5,"file-a");
@@ -85,6 +85,15 @@ test("only the unique, authorized, completed download yields an absolute path",a
   const result=await w.status();assert.equal(result.diskVerified,true);
   assert.equal(result.path,"C:\\Private\\result.txt");assert.deepEqual(w.searched,[73]);
   assert.doesNotMatch(JSON.stringify(result),/secret/);
+  // A browser record without size evidence cannot verify the page's completed transfer.
+  const row=w.records.get(73);row.totalBytes=-1;
+  assert.equal((await w.status()).path,undefined);
+  row.bytesReceived=11;assert.equal((await w.status()).path,undefined);
+  row.bytesReceived=12;assert.equal((await w.status()).path,result.path);
+  w.chrome.permissions.contains=async()=>false;
+  const revoked=await w.status();
+  assert.equal(revoked.path,undefined);assert.equal(revoked.standard,false);
+  assert.equal(revoked.diskVerified,false);
 });
 test("two same-name concurrent downloads are ambiguous even when both complete",async()=>{
   const w=await download(true);w.item(1,"a");w.item(2,"b");

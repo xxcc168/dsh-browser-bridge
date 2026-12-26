@@ -157,3 +157,20 @@ test("renewal concurrency stays bounded and idle claims expire after five minute
   try {await client.renewControls();assert.ok(peak>1 && peak<=4);assert.equal(client.claims.has("expired:10"),false);}
   finally{client.close();}
 });
+
+test("raw CLI cannot silently downgrade trusted input or background capture on a 1.7 peer",async ctx=>{
+  const client=new BridgeClient({autoStart:false}),requested=[];
+  const legacy={version:"1.7.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1"]};
+  ctx.mock.method(globalThis,"fetch",async url=>{
+    requested.push(new URL(url).pathname);
+    return Response.json({ok:true,connected:true,...legacy,extension:legacy});
+  });
+  try {
+    const owner=client.identity("compat");
+    for(const [method,path,body] of [["POST","/api/tabs/1/click",{mode:"trusted",selector:"#x"}],
+      ["POST","/api/tabs/1/batch",{steps:[{action:"type",editor:"ace",selector:"#x",text:""}]}],
+      ["GET","/api/tabs/1/screenshot?mode=background"],["POST","/api/sessions",{action:"finish"}]])
+      await assert.rejects(client.rawRequest(method,path,body,owner),/UPGRADE_REQUIRED/);
+    assert.ok(requested.every(p=>p==="/api/status"));
+  }finally{client.close();}
+});

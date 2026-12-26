@@ -117,3 +117,26 @@ test("stopping a tab during composition cancels the transfer and stops backgroun
   await rejection;
   assert.equal(w.calls.filter(c=>c.method==="Page.stopScreencast").length,1);
 });
+
+test("a worker restart requires a new measurement before trusting a previous viewport override",async()=>{
+  const w=await capturePage();await w.policy("standard",["viewport","capture","input"]);
+  await w.command("viewport",{operation:"set",width:390,height:844});
+  const reloaded=await worker(w.chrome.storage.local);
+  assert.equal((await reloaded.control("inspect")).snapshot.site.viewport.recoveryRequired,true);
+  const fresh=await worker(w.chrome.storage.local,w.chrome.storage.session);
+  const status=(await fresh.control("inspect")).snapshot;
+  assert.equal(status.site.viewport.recoveryRequired,true);
+  assert.equal(status.site.viewport.overridden,false);
+  assert.deepEqual(JSON.parse(JSON.stringify((await fresh.chrome.storage.session.get({})).dshViewportRecovery)),
+    [[5,{width:800,height:600,dpr:1}]]);
+  await fresh.control("revoke");await fresh.control();
+  fresh.chrome.scripting.executeScript=w.chrome.scripting.executeScript;
+  const first=await fresh.command("viewport",{operation:"measure"});
+  assert.equal(first.recoveryRequired,true);
+  await assert.rejects(fresh.command("click",{mode:"trusted",selector:"#btn"}),/VIEWPORT_UNCONFIRMED/);
+  Object.assign(w.metrics,{width:800,height:600,dpr:1});
+  const actual=await fresh.command("viewport",{operation:"measure"});
+  assert.equal(actual.recoveryRequired,false);
+  assert.equal((await fresh.chrome.storage.session.get({})).dshViewportRecovery.length,0);
+  assert.equal((await fresh.chrome.storage.local.get({})).dshViewportRecovery.length,0);
+});

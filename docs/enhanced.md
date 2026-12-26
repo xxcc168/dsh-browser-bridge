@@ -23,6 +23,30 @@
 
 事件仅覆盖已授权主文档的同来源网络和主执行环境的控制台级别、异常。未指定精确路径时路径统一隐藏。正文、Header、查询串、完整日志及日志参数不采集，重定向保留同站阶段。默认最长 300 秒，最多 256 条、128 KiB 估算字节和 128 个在途请求。`gap` 表示丢失，`truncated` 表示本次输出可续读。跨域 iframe、其他目标及未开始观测时的事件不在覆盖范围内。
 
+### 示例　避免把旧表格当成本次结果
+
+以下使用[隔离查询页](../scripts/enhanced-scenarios.mjs)中的控件和结果判据。示例标签号为 12，实际使用应取当前任务打开或确认的标签。MCP 与 CLI 保持同一个 `agentId`。真实业务站点需重新确认接口路径、可见的成功标志和结果版本。
+
+**开始观测**　用户为当前站点开启网络和日志后，调用 `browser_observe`。
+
+```json
+{"agentId":"example-query","tabId":12,"operation":"start","method":"POST","path":"/api/query","resultSelector":"#data","versionAttribute":"data-version","errorSelector":"#error","successSelector":"#success","emptySelector":"#empty"}
+```
+
+**触发一次查询**　用上一步返回的标识替换 `OBS_ID`，调用 `browser_click`。每次新的业务动作分配新的请求号。同一次动作超时或断线，保留原号查证。
+
+```json
+{"agentId":"example-query","tabId":12,"selector":"#run","requestId":"example-query-once","observationId":"OBS_ID"}
+```
+
+**核验本次结果**　将点击回执的 `observation.actionId` 和 `observation.cursor` 传给 `browser_events`。这里用 `ACTION_ID` 和 `0` 示例。
+
+```json
+{"agentId":"example-query","tabId":12,"observationId":"OBS_ID","actionId":"ACTION_ID","cursor":0,"timeout":2000}
+```
+
+只有 `verdict.verified=true` 才能依据所设判据采用本次展示的结果。若是 `http_error`、`rejected`、`ambiguous`、`unknown` 或出现缺口，保留原请求号并核对页面。只有超时时可以继续等同一动作的证据，不要再点击。结束后调用 `browser_observe`，使用 `operation=stop` 和原观测标识。
+
 ## C　控件、输入和拖动（1.10.0）
 
 在站点权限里勾选所需能力。快照和严格等待使用「可访问性快照」。增强输入、编辑器和拖动需要「浏览器输入与拖动」，引用和角色定位同时需要快照授权。
@@ -36,7 +60,8 @@
 
 - 默认 `browser_screenshot` 仍使用前台可见区。显式 `mode=background`、`full`、`clip` 要求「后台与整页截图」授权，失败不激活标签。裁剪传页面 CSS 像素 `x/y/width/height`。整页过大时用 `tileHeight` 和 `offset` 逐段抓取，按 `nextOffset` 续读。多段对应不同时间点，需核对固定元素、懒加载和动态内容。跨域嵌入内容若出现在截图内也会成为图片像素。
 - 默认上限 1200 万像素，可调至 1600 万。每次 PNG 最多 12 MiB。后台合成使用临时最小帧保持渲染，完成、超时、停止后取消，不记录帧流。单图按 512 KiB 的 Base64 字符串分块传输，逐条验请求、套接字、租约、标签、传输编号、顺序、大小和最终 SHA-256。HTTP/WS 原有 4 MiB WebSocket 单消息上限保持不变。请求回查只保留元数据。
-- MCP 交付图片块，DSH 和 CLI 保存本地 PNG。增强截图额外返回 `basis`。按图中像素定位时传 `basisId=basis.id` 和图内坐标，插件换算滚动量及图像比例。目标须位于当前视口内，页面变化后重新获取。
+- MCP 交付图片块，DSH 和 CLI 保存本地 PNG。增强截图在画面基准稳定时额外返回 `basis`。固定区域未改变但页面整体尺寸变化时，`contentSizeChanged=true` 且 `basis=null`，先重新截图再按坐标操作。按图中像素定位时传 `basisId=basis.id` 和图内坐标，插件换算滚动量及图像比例。目标须位于当前视口内，页面变化后重新获取。
+- 如果站点列表中存在拒绝规则，前台和后台截图都在截图前、发送前复核嵌入页面。发现已拒绝的来源或无法完整核对框架时，整张图都不交付。此检查依赖浏览器可以识别的文档，无法隔离一个网站自行绘制、复制或代理的其他站点内容。
 - 勾选「临时视口」后，`browser_viewport` 支持 `measure`、`set` 和 `reset`。例如设置 `width=390`、`height=844`、`dpr=2`。不模拟触控、移动设备或传感器。覆盖保留至显式恢复、任务释放、导航或异常清理。多次调整保留最初实测值。允许截图时，必要时用一次非聚焦截图促使后台重绘并丢弃像素。恢复无法证实时，`site.viewport.recoveryRequired` 为真，暂停坐标操作。先恢复调试，再执行 `reset` 并核对 `verified`。操作系统最小化、多屏和实际桌面遮挡效果需要对应环境另验。
 
 ## E　文件与下载（1.12.0）
@@ -52,3 +77,25 @@
 1. 勾选「下载观测」，使用 `browser_download` 的 `start`，给出同来源的 `path`（不含查询串）。将 `downloadId` 传给一次 `browser_click`。开始信号需在操作后 30 秒内出现。观测最长 180 秒。用 `status` 查询、`stop` 结束。默认只返回页面信号。
 2. 需要标准记录时，用户先在扩展弹窗手动开启可选 `downloads` 权限。关联限定在本任务、本页、点击之后、相同地址、起始时间以及文件名和字节证据。仅在唯一记录完成、文件仍存在且检查通过时给 `diskVerified=true` 和**完整落盘路径**，其中可能包含用户名。不打开文件，不扫描下载历史。多个候选、跨站跳转、未获权限或证据不足时不返回路径。记录状态来自浏览器，不保证后续未被外部进程改动。
 3. 隔离验收默认使用原始清单、临时目录和本地生成的测试文件。单独的 `DSH_TEST_DOWNLOAD_RECORDS=1` 用例仅在临时配置的扩展副本中预授下载记录权限，用于确认完成路径及同名并发。真实系统授权对话框不在此自动化用例范围内。
+
+## F　交付和显式结束（2.0.0）
+
+`browser_open` 可选 `temporary=true`。它只标记本次任务创建的后台页，不承诺一定会关闭。创建之后不能把用户原有页改成临时页。在目标站点勾选「回收临时页」才允许回收。`browser_session_status.page` 可查看来源、临时标记、文档确认情况和保护原因。
+
+| 目的 | `browser_session` 参数 |
+|---|---|
+| 只释放一个租约 | `action=release` 和 `sessionId` |
+| 将当前标签标记为交付页 | `action=keep`、`tabId` 和当前 `sessionId` |
+| 交还本任务所有页面，默认保留 | `action=finish` 和稳定的任务身份 |
+| 同时尝试回收合格的临时页 | `action=finish`、`closeTemporary=true`，可加 `keepTabIds`、`requestId` |
+
+任务结束按 owner 处理，不传单页凭据。服务列出本任务当前租约，扩展再核对创建来源、文档、首窗、站点授权、用户操作和清理状态。出现激活、移窗、换页、固定、分组、用户输入、草稿、模态阻塞或归属存疑时保留页面。带子文档、可编辑区域、自定义组件或超过 5,000 个元素的页面也保留。受信任的自动输入也可能触发保护。服务等待先前发出的控制申请和交付标记完成后才确定交接范围。对每页返回该次 `sessionId`、`disposition` 与 `reason`，查看 `released` 判断交接是否结束。遇到 `unknown` 先检查原请求和浏览器。没有可靠的宿主结束信号时，用显式结束操作。空闲到期或适配器退出只释放控制，绝不自动关页。
+
+断线会清除一次性授权、观测和控件引用，临时页进入保护状态。重新连接后先查询会话，新身份不能沿用旧任务的节点或回收权限。原生弹窗和未结束脚本仍要求人工确认或实际结束。没有跨宿主的自动结束钩子。
+
+### 断线后怎样恢复
+
+1. 先查 `browser_request_status` 和 `browser_session_status`。切勿用再次执行写入来确认第一次是否生效。重查同一 `finish` 请求号仅返回缓存期限内的原回执，不影响后来新取得的租约。
+2. 同一个运行中的服务仍记得任务原先的窗口限制。重载扩展后，即使已交还最后一页，也不能切换到其他窗口。服务和扩展同时重启时先人工核对窗口和标签。没有跨进程的持久任务日志。
+3. 工作线程重新启动时，仅清理能由扩展自身确认的旧调试连接。用户停止、用户取消调试或无法确认归属时，需要在弹窗检查并恢复。重新获取授权、快照和观测，不沿用旧引用。
+4. 临时视口意外中断时先执行 `browser_viewport` 的 `measure`。若仍显示 `recoveryRequired=true`，在授权恢复后执行 `reset` 并确认 `verified=true`。后台页有时要等到渲染后才能核实尺寸。

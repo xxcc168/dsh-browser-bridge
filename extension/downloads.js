@@ -87,10 +87,12 @@ async function downloadStatus(ctx,s) {
   // Narrow lookup only: no history scan, opening files, browser-wide most-recent fallback or filesystem access.
   const rows=await chrome.downloads.search({id:item.id});
   const row=rows.length===1?rows[0]:null;
+  // A stream can omit Content-Length. A completed byte counter must still corroborate the page event.
+  const bytes=[row?.totalBytes,row?.bytesReceived].filter(n=>Number.isSafeInteger(n) && n>=0);
   if(!row || row.id!==item.id || row.state!=="complete" || row.exists!==true ||
      (row.danger && !["safe","accepted","allowlistedByPolicy"].includes(row.danger)) ||
      typeof row.filename!=="string" || !/^(?:[a-z]:[\\/]|\/)/i.test(row.filename) ||
-     row.filename.split(/[\\/]/).pop()!==page.name || (page.bytes>0 && row.totalBytes>0 && page.bytes!==row.totalBytes) ||
+     row.filename.split(/[\\/]/).pop()!==page.name || !bytes.length || !bytes.every(n=>n===page.bytes) ||
      await downloadKey(row.url)!==await item.key || (row.finalUrl && siteOrigin(row.finalUrl)!==s.origin))return result;
   await ctx.guard();checkDownload(ctx);
   if(!s.standard || !await downloadsGranted())return {...result,standard:false};

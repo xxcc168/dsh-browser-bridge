@@ -4,11 +4,11 @@
 
 ## 架构与事实源
 
-- tools.manifest.json：27 个工具的名称、JSON Schema、调度与动作映射。
+- tools.manifest.json：34 个工具的名称、JSON Schema、调度与动作映射。
 - lib/runtime.js：框架无关传输、进程生命周期、输出和搜索。
 - lib/index.js：DSH 注册；examples/mcp-server.mjs：MCP 注册；examples/cli.mjs：CLI。
 - bridge/bridge.js、bridge/control-manager.cjs：HTTP、WebSocket、FIFO、请求缓存、deadline、租约和 batch；bridge/package.json 仅定义 CommonJS 边界，依赖统一在根 package.json。
-- extension/background.js：Chrome 连接及实际 DOM 动作。
+- extension/background.js：Chrome 连接及实际 DOM 动作。site-policy.js、debugger-manager.js、handoff.js 管理按站点授权、共享调试连接和任务交接。增强能力及使用边界见 docs/enhanced.md。
 - extension/dialogs.js：加载时声明 debugger 必需权限、手动启用后的原生 JavaScript 弹窗观测、显式处理和观测缺口状态；Chrome 不支持 optional debugger，不是通用 CDP 入口。
 
 ## 不变量
@@ -42,4 +42,4 @@ npm test
 
 默认从同仓库 bridge 解析服务路径，不得写死个人目录。配置/重载见 docs/runbook.md，DSH 接入见 docs/dsh-plugin.md，API 见 docs/bridge-api.md。
 
-缓存结果仅短期内存保存，不承诺业务恰好一次或重启后持久恢复。batch 失败停止但不回滚。只支持原生 alert/confirm/prompt/beforeunload 的窄 CDP 能力；通用 CDP、上传下载、closed shadow、文件选择和其他系统对话框不属于当前实现。观测前已有弹窗或探测超时必须保留 known=false，不伪造空白弹窗或无弹窗结论。
+缓存结果仅短期内存保存，不承诺业务恰好一次或重启后持久恢复。batch 失败停止但不回滚。新增调试用途仅限按站点授权的固定能力。文件需用户在弹窗明确选择并确认，标准下载记录权限可选。当前实现不包含任意 CDP、任意本地路径输入、封闭组件内部或通用系统对话框控制。观测前已有弹窗或探测超时必须保留 known=false，不伪造空白弹窗或无弹窗结论。

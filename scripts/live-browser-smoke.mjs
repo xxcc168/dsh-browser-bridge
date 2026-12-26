@@ -14,9 +14,10 @@ const endpoint=new URL(base);
 assert.equal(endpoint.protocol,"http:");assert.ok(["127.0.0.1","localhost","[::1]"].includes(endpoint.hostname));
 const agentId="live-release-"+randomUUID(),competitor=agentId+"-competitor";
 const owned=new Set(),usedTools=new Set(),cases=[];
-const artifacts=join(root,".verify");mkdirSync(artifacts,{recursive:true});
+const isolated=process.env.DSH_TEST_ISOLATED==="1";
+const artifacts=process.env.DSH_TEST_ARTIFACTS || join(root,".verify");mkdirSync(artifacts,{recursive:true});
 const client=new Client({name:"dsh-live-release-smoke",version:"1"});
-const transport=new StdioClientTransport({command:process.execPath,args:[join(root,"examples","mcp-server.mjs")],
+const transport=new StdioClientTransport({command:process.execPath,args:[isolated?join(root,"scripts","isolated-mcp.mjs"):join(root,"examples","mcp-server.mjs")],
   env:{...process.env,DSH_BRIDGE_URL:base,DSH_BRIDGE_AUTOSTART:"false"},stderr:"pipe"});
 const delay=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
 const startedAt=Date.now();let success=false,nativeTab,retention;
@@ -128,6 +129,25 @@ try {
     await invoke("browser_scroll",{tabId,dy:-10000});
     await invoke("browser_screenshot",{tabId});
   });
+  if(isolated)await scenario("all seven enhanced MCP tools on an explicitly authorized loopback document",async()=>{
+    const {observationId}=await invoke("browser_observe",{tabId,operation:"start",categories:["console"]});
+    assert.equal((await invoke("browser_events",{tabId,observationId})).gap,false);
+    await invoke("browser_observe",{tabId,operation:"stop",observationId});
+    const snap=await invoke("browser_snapshot",{tabId,root:"#release-fixture",role:"button"});
+    assert.ok(snap.nodes.length>=2);
+    await invoke("browser_eval",{tabId,expression:`(()=>{
+      const el=document.createElement("div");el.id="local-drag";el.style.cssText="width:40px;height:40px;background:#eee";
+      const file=document.createElement("input");file.id="local-file";file.type="file";
+      document.body.prepend(el,file);return true;
+    })()`});
+    assert.equal((await invoke("browser_drag",{tabId,selector:"#local-drag",dx:60,steps:3})).released,true);
+    const view=await invoke("browser_viewport",{tabId,operation:"measure"});assert.ok(view.actual.width>0);
+    const request=await invoke("browser_file",{tabId,operation:"request",selector:"#local-file"});
+    assert.equal((await invoke("browser_file",{tabId,operation:"cancel",fileId:request.fileId})).count,0);
+    const download=await invoke("browser_download",{tabId,operation:"start",path:"/test"});
+    assert.equal((await invoke("browser_download",{tabId,operation:"stop",downloadId:download.downloadId})).stopped,true);
+    await invoke("browser_screenshot",{tabId,mode:"clip",x:0,y:0,width:120,height:80});
+  });
   await scenario("wait errors and batch failure stop without extra click",async()=>{
     await invoke("browser_wait",{tabId,selector:"#never-created",timeout:150},/WAIT_TIMEOUT/);
     const good=await invoke("browser_batch",{tabId,steps:[
@@ -185,7 +205,7 @@ try {
     const after=await invoke("browser_wait",{tabId,selector:"#box",timeout:5000});assert.notEqual(after.documentId,before.documentId);
     assert.equal((await invoke("browser_type",{tabId,selector:"#box",text:"after navigation"})).typed,true);
   });
-  await scenario("public search with fixed non-sensitive query",async()=>{
+  await scenario(isolated?"search parsing on loopback":"public search with fixed non-sensitive query",async()=>{
     const result=await invoke("browser_search",{query:"dsh-browser-bridge GitHub",engine:"bing",maxResults:2});
     assert.ok(result.results.length>0);assert.ok(result.results.every(item=>/^https?:\/\//.test(item.url)));
   });
@@ -218,9 +238,11 @@ try {
   }
   const finalState=await invoke("browser_status").catch(error=>({error:error.message}));
   await client.close();
+  if(success && isolated)assert.deepEqual([...usedTools].sort(),manifest.tools.map(t=>t.name).sort());
   if(success){assert.equal(cleanupErrors.length,0,JSON.stringify(cleanupErrors));assert.equal(finalState.pending,0);assert.equal(finalState.queuedWrites,0);assert.equal(finalState.controlledTabs,0);}
+  // Keep timings but omit the transient page control credential from test artifacts.
   const report={success:success && cleanupErrors.length===0,version:manifest.version,startedAt:new Date(startedAt).toISOString(),
-    elapsedMs:Date.now()-startedAt,cases,usedTools:[...usedTools].sort(),retention,cleanupErrors,
+    elapsedMs:Date.now()-startedAt,cases,usedTools:[...usedTools].sort(),retention:{idleExpiresAt:retention?.idleExpiresAt,elapsedMs:retention?.elapsedMs},cleanupErrors,
     final:{connected:finalState.connected,versionsMatch:finalState.versionsMatch,pending:finalState.pending,queuedWrites:finalState.queuedWrites,controlledTabs:finalState.controlledTabs}};
   writeFileSync(join(artifacts,"live-release-result.json"),JSON.stringify(report,null,2)+"\n");
   console.log(JSON.stringify(report,null,2));

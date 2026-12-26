@@ -30,3 +30,7 @@ npm test
 服务默认从仓库 bridge/ 解析，DSH bridgeDir 或 DSH_BROWSER_BRIDGE_DIR 可显式覆盖。测试和扩展源码均保存在同一项目，根 package.json/package-lock.json 是唯一依赖入口；bridge/package.json 仅隔离 CommonJS 模块格式。重定位项目后只需调整宿主 MCP 入口路径与 Chrome 加载目录。
 
 协议 3：DSH 传递宿主 exec.agent 的映射身份。MCP 不把连接 id/requestId 当任务 id，优先使用宿主 dsh/agentId 元数据，否则要求显式 agentId。CLI 使用相同任务 UUID 跨进程保持身份。BridgeClient 自动 claim/renew，缓存键为 owner+tabId；不能跨 owner 复用 session。普通读取也会建立页面占用，concurrencySafe 仅表示读操作可重叠，不代表没有控制会话副作用。
+
+## 兼容性
+
+三入口使用 `negotiatedCapabilities` 确认实时能力，不能仅以磁盘版本推断。增强工具调用和批次内标记都需协商成功。CLI 可用 `call browser_<工具> <JSON>` 访问全部新参数。MCP 返回截图图片块和必要的坐标信息，CLI 与 DSH 返回本地文件路径及元数据。`browser_session` 的 `finish` 是明确的任务结束信号，适配器退出不会主动关页。

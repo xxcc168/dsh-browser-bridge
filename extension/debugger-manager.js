@@ -1,17 +1,47 @@
 // One Chrome debugger target per tab. Tokens are internal, never passed to the bridge or a page.
-const debugTargets=new Map(),debugBlocked=new Set(),debugTails=new Map(),debugEventSinks=new Set();
-const debugReady=chrome.storage.session.get({dshDebugBlocked:[]}).then(state=>{
-  for(const id of state.dshDebugBlocked || [])debugBlocked.add(id);
-});
-function saveDebugStops(){return chrome.storage.session.set({dshDebugBlocked:[...debugBlocked]});}
+const debugFailures=new Map(),debugTargets=new Map(),debugBlocked=new Set(),debugTails=new Map(),debugEventSinks=new Set();
+// Only the tab IDs needed to tear down DSH-owned targets survive a worker restart.
+// A surviving debugger can otherwise reject a second attach even after all JS tokens have expired.
+function persistDebugSessions() {
+  return chrome.storage.session.set({dshDebugAttached:[...debugTargets].filter(([,t])=>t.attached).map(([id])=>id)});
+}
+async function cleanPreviousTarget(tabId) {
+  if(!Number.isInteger(tabId) || !await chrome.tabs.get(tabId).catch(()=>null))return;
+  let timer;
+  try {
+    // Only our existing extension session can acknowledge this cleanup. Never attach to probe a tab.
+    await Promise.race([chrome.debugger.sendCommand({tabId},"Network.disable"),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("cleanup timeout")),2000);})]);
+    await chrome.debugger.detach({tabId});
+  }catch {
+    // A user may have canceled while the worker was unavailable. A popup decision is required.
+    debugBlocked.add(tabId);
+  }finally{clearTimeout(timer);}
+}
+const debugReady=Promise.all([chrome.storage.session.get({dshDebugBlocked:[],dshDebugAttached:[]}),chrome.storage.local.get({dshDebugBlocked:[]})])
+  .then(async ([session,local])=>{
+    for(const id of new Set([...(session.dshDebugBlocked || []),...(local.dshDebugBlocked || [])]))
+      if(await chrome.tabs.get(id).catch(()=>null))debugBlocked.add(id);
+    if(session.dshDebugAttached?.length) {
+      await Promise.all(session.dshDebugAttached.map(cleanPreviousTarget));
+      await saveDebugStops();
+      await persistDebugSessions();
+    }
+  });
+function saveDebugStops() {
+  // A debugger canceled by the user stays canceled after reload until confirmed in the popup.
+  const state={dshDebugBlocked:[...debugBlocked]};
+  return Promise.all([chrome.storage.session.set(state),chrome.storage.local.set?.(state)]);
+}
 function debuggerStatus(tabId) {
   const target=debugTargets.get(tabId);
-  return {attached:!!target?.attached,blocked:debugBlocked.has(tabId),generation:target?.generation || null,
+  return {attached:!!target?.attached,blocked:debugBlocked.has(tabId),
+    reason:debugBlocked.has(tabId)?"DEBUGGER_STOPPED":debugFailures.get(tabId) || null,generation:target?.generation || null,
     purposes:[...new Set([...(target?.tokens || [])].map(token=>token.purpose))]};
 }
 // Serialize attach/detach only. An outstanding page action must not prevent native dialog recovery.
 async function debugSerial(tabId,job) {
-  const next=(debugTails.get(tabId) || debugReady).catch(()=>{}).then(job);
+  const next=(debugTails.get(tabId)?.catch(()=>{}) || Promise.resolve()).then(()=>debugReady).then(job);
   debugTails.set(tabId,next);
   try{return await next;}finally{if(debugTails.get(tabId)===next)debugTails.delete(tabId);}
 }
@@ -23,7 +53,9 @@ function checkDebugger(token) {
 async function acquireDebugger(tabId,purpose) {
   return debugSerial(tabId,async()=>{
     if(debugBlocked.has(tabId))throw new Error("DEBUGGER_STOPPED: 请在扩展弹窗恢复此标签的调试");
-    if(!chrome.debugger || !await chrome.permissions.contains({permissions:["debugger"]}))throw new Error("DEBUGGER_UNAVAILABLE");
+    if(!chrome.debugger || !await chrome.permissions.contains({permissions:["debugger"]})) {
+      debugFailures.set(tabId,"DEBUGGER_UNAVAILABLE");throw new Error("DEBUGGER_UNAVAILABLE");
+    }
     let target=debugTargets.get(tabId);
     if(!target) {
       target={tokens:new Set(),generation:crypto.randomUUID(),attached:false};
@@ -32,8 +64,15 @@ async function acquireDebugger(tabId,purpose) {
         await chrome.debugger.attach({tabId},"1.3");
         if(debugTargets.get(tabId)!==target)throw new Error("DEBUGGER_DETACHED");
         target.attached=true;
+        await persistDebugSessions();
+        if(debugTargets.get(tabId)!==target || debugBlocked.has(tabId))throw new Error("DEBUGGER_DETACHED");
+        debugFailures.delete(tabId);
       } catch {
-        if(debugTargets.get(tabId)===target)debugTargets.delete(tabId);
+        if(debugTargets.get(tabId)===target) {
+          debugTargets.delete(tabId);
+          if(target.attached)await chrome.debugger.detach({tabId}).catch(()=>{});
+        }
+        debugFailures.set(tabId,"DEBUGGER_UNAVAILABLE");
         throw new Error("DEBUGGER_UNAVAILABLE: 无法附加，请检查权限、页面类型及开发者工具占用");
       }
     }
@@ -52,6 +91,7 @@ async function releaseDebugger(token) {
     if(!target?.tokens.delete(token) || target.tokens.size)return;
     debugTargets.delete(token.tabId);
     await chrome.debugger.detach({tabId:token.tabId}).catch(()=>{});
+    await persistDebugSessions();
   });
 }
 chrome.debugger?.onEvent.addListener((source,method,params)=>{
@@ -62,11 +102,16 @@ chrome.debugger?.onDetach.addListener((source,reason)=>{
   const id=source.tabId;
   if(source.sessionId || !debugTargets.delete(id))return;
   // A user cancel or developer tools takeover is not an invitation to retry on the next heartbeat.
-  if(reason!=="target_closed"){debugBlocked.add(id);void saveDebugStops();}
+  if(reason!=="target_closed"){debugBlocked.add(id);void saveDebugStops().catch(()=>{});}
+  void persistDebugSessions().catch(()=>{});
   void invalidateTab(id,"detach");
 });
 cleanupHooks.add((id,reason)=>{
-  if(reason==="removed"){debugTargets.delete(id);if(debugBlocked.delete(id))return saveDebugStops();}
+  if(reason==="removed"){
+    debugFailures.delete(id);
+    const removed=debugTargets.delete(id),blocked=debugBlocked.delete(id);
+    return Promise.all([removed && persistDebugSessions(),blocked && saveDebugStops()]);
+  }
 });
 // Capture a single immutable document identity before routing an enhanced operation.
 // The same checks run again before every CDP input, and after waits or cross-process reads.

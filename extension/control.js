@@ -9,6 +9,13 @@ const installingControls=new Set();
 function checkTaskWindow(bound,actual) {
   if(bound!==undefined && bound!==actual)throw new Error(`WINDOW_SCOPE_MISMATCH: 本任务已绑定窗口 ${bound}，不能操作窗口 ${actual}`);
 }
+// Only a bridge envelope can supply a prior restriction. Never honor hints from page arguments
+// or overwrite a locally confirmed binding. This restores no leases, handles or permissions.
+function restrictTaskWindow(owner,windowId) {
+  if(!owner || !Number.isInteger(windowId) || windowId<0)return;
+  checkTaskWindow(taskWindows.get(owner),windowId);
+  taskWindows.set(owner,windowId);
+}
 async function useTaskWindow(owner,leaseId,useTab) {
   // Only the first successful grant/open chooses the window. Concurrent first calls wait for that decision.
   while(firstWindowClaims.has(owner))await firstWindowClaims.get(owner).catch(()=>{});
@@ -34,17 +41,31 @@ function sessionSnapshot(tab,owner) {
   const l=tabControls.get(tab.id);
   const guarded=typeof protectTabInfo==="function"?protectTabInfo(tab):null;
   const site=guarded?{mode:"deny"}:typeof siteSnapshot==="function"?siteSnapshot(tab):undefined;
-  return {site, boundWindowId:taskWindows.get(owner) ?? null,tab:guarded || {id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
+  return {site,page:typeof pageDisposition==="function"?pageDisposition(tab.id,owner):undefined,boundWindowId:taskWindows.get(owner) ?? null,tab:guarded || {id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
     control:l?{id:l.id,owner:l.owner,agentName:l.agentName,state:l.state,expiresAt:l.expiresAt}:null,
     blocked:!!blockedOwners.get(tab.id)?.has(owner),
     running:[...runningControls.values()].filter(r=>r.tabId===tab.id).length,
     dialog:!guarded && typeof nativeDialogSnapshot==="function"?nativeDialogSnapshot(tab.id):undefined};
 }
 let controlInstance=null,controlStoreTail=Promise.resolve();
-const controlReady=chrome.storage.session.get({dshControls:[],dshBlocked:[],dshRunning:[],dshTaskWindows:[]}).then(saved=>{
+// Installation reload clears storage.session. Retain only manual blocks, never a positive grant,
+// script argument, lease credential, URL, file, dialog or owner display name.
+async function saveUserStops() {
+  if(!chrome.storage.local?.set)return;
+  const dshUserStops=[...blockedOwners].map(([tabId,owners])=>({tabId,owners:[...owners]}));
+  await chrome.storage.local.set({dshUserStops});
+}
+const controlReady=Promise.all([
+  chrome.storage.session.get({dshControls:[],dshBlocked:[],dshRunning:[],dshTaskWindows:[]}),
+  chrome.storage.local?.get({dshUserStops:[]}),
+]).then(async ([saved,local])=>{
   for(const [owner,windowId] of saved.dshTaskWindows)taskWindows.set(owner,windowId);
   for(const l of saved.dshControls){l.state="stopping";l.reason="worker_restarted";tabControls.set(l.tabId,l);}
   for(const item of saved.dshBlocked)blockedOwners.set(item.tabId,new Set(item.owners));
+  for(const item of local?.dshUserStops || []) {
+    if(!await chrome.tabs.get(item.tabId).catch(()=>null))continue;
+    blockedOwners.set(item.tabId,new Set([...(blockedOwners.get(item.tabId) || []),...item.owners]));
+  }
   // A lost worker cannot prove injected async JS stopped. Retain unresolved work.
   for(const r of saved.dshRunning)runningControls.set(r.id,{...r,orphaned:true});
 });
@@ -233,9 +254,21 @@ function renderControl(info) {
   ui.info=info;
   ui.refresh();
 }
+// Revoke synchronously. A completed command cannot hand the page to another owner
+// while the same lease is still restoring its viewport, pointer or subscriptions.
+const controlCleanups=new Map();
+function fenceControl(l,reason) {
+  l.state="stopping";l.reason=reason;
+  if(!controlCleanups.has(l.id) && typeof invalidateTab==="function") {
+    const cleanup=Promise.resolve().then(()=>invalidateTab(l.tabId,"release"))
+      .finally(()=>controlCleanups.delete(l.id));
+    controlCleanups.set(l.id,cleanup);
+  }
+  return controlCleanups.get(l.id);
+}
 async function finishControl(tabId,leaseId) {
   const l=tabControls.get(tabId);
-  if(!l || l.id!==leaseId || l.state!=="stopping")return false;
+  if(!l || l.id!==leaseId || l.state!=="stopping" || controlCleanups.has(leaseId))return false;
   if([...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId===leaseId))return false;
   tabControls.delete(tabId);
   await persistControls();await updateControlUI(tabId);
@@ -250,22 +283,24 @@ async function revokeLocal(tabId,reason="user_stopped",manual=false) {
     const blocked=blockedOwners.get(tabId) || new Set();blocked.add(l.owner);blockedOwners.set(tabId,blocked);
     send(ws,{type:"userStop",tabId,leaseId:l.id});
   }
-  l.state="stopping";l.reason=reason;
-  if(typeof invalidateTab==="function")await invalidateTab(tabId,"release");
+  // Even a failed disk write must not strand the running lease or give the task back its tab.
+  const [,saved]=await Promise.allSettled([fenceControl(l,reason),manual?saveUserStops():undefined]);
   await persistControls();await updateControlUI(tabId);
   await finishControl(tabId,l.id);
+  if(saved.status==="rejected")throw saved.reason;
 }
 async function handleControl(sock,msg) {
   await controlReady;
-  if(typeof siteReady!=="undefined")await siteReady;
+  if(typeof siteReady!=="undefined")await Promise.all([siteReady,debugReady,viewportReady]);
   const incoming=msg.lease,tabId=incoming?.tabId;
   if(!Number.isInteger(tabId))return send(sock,{type:"controlAck",id:msg.id,ok:false,error:"INVALID_TAB"});
   try {
+    if(msg.action!=="revoke")restrictTaskWindow(incoming.owner,msg.boundWindowId);
     if(msg.action==="inspect" || msg.action==="revoke") {
       if(msg.action==="revoke"){
         for(const grant of installingControls)if(grant.tabId===tabId && grant.id===incoming.id)installingControls.delete(grant);
         // Fence the matching generation before even the async tabs.get() needed to confirm drain.
-        const current=tabControls.get(tabId);if(current?.id===incoming.id)current.state="stopping";
+        const current=tabControls.get(tabId);if(current?.id===incoming.id)void fenceControl(current,incoming.reason || "revoked");
       }
       let tab;
       try {tab=await chrome.tabs.get(tabId);}catch {
@@ -280,8 +315,13 @@ async function handleControl(sock,msg) {
       }
       // Releasing an old lease must still work when the user has moved its tab out of scope.
       if(tabControls.get(tabId)?.id===incoming.id)await revokeLocal(tabId,incoming.reason || "revoked");
-      const drained=![...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId===incoming.id);
+      const drained=!controlCleanups.has(incoming.id) && ![...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId===incoming.id);
       return send(sock,{type:"controlAck",id:msg.id,ok:true,drained});
+    }
+    if(msg.action==="keep") {
+      if(!activeControl(tabId,incoming.owner,incoming.id))throw new Error("SESSION_EXPIRED");
+      protectTaskPage(tabId,"delivered");
+      return send(sock,{type:"controlAck",id:msg.id,ok:true,kept:true});
     }
     if(!["grant","renew"].includes(msg.action))throw new Error("INVALID_CONTROL_ACTION");
     installingControls.add(incoming);

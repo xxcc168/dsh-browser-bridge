@@ -22,7 +22,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function attach() {
   const sock=new WebSocket(base.replace("http:","ws:")+"/ws");
   await once(sock,"open");
-  sock.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1","task-window-v1"]},controls:[...localControls.values()],
+  sock.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:["atomic-session-v1","native-dialog-v1","task-window-v1","handoff-v1"]},controls:[...localControls.values()],
     blocked:[...blocked].map(([tabId,owners])=>({tabId,owners:[...owners]}))}));
   sock.on("message",raw=>{
     const message=JSON.parse(raw);
@@ -51,10 +51,19 @@ async function attach() {
       }
       if(existing && existing.id!==l.id){sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:false,error:"TAB_OCCUPIED"}));return;}
       localControls.set(l.tabId,{...l,state:"active"});
+      if(message.action==="grant" && l.tabId===84){
+        // Deliberately delay an admitted claim so finish can arrive before the grant ACK.
+        setTimeout(()=>sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:true,drained:false,snapshot:snapshot()})),170);
+        return;
+      }
       sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:true,drained:false,snapshot:snapshot()}));return;
     }
     if(message.type!=="command")return;
     const c=message.command;calls.push(c);
+    if(c.action==="finish"){
+      const pages=c.targets.map(t=>({tabId:t.tabId,disposition:"kept",reason:"preserve_default",released:true}));
+      sock.send(JSON.stringify({type:"response",id:message.id,ok:true,data:{pages,closed:0,state:"finished"}}));return;
+    }
     if(c.action==="open" && c.url==="https://fixture.test/stopped-open"){
       sock.send(JSON.stringify({type:"response",id:message.id,ok:false,error:"CONTROL_REVOKED: 已创建标签 9 后撤销"}));return;
     }
@@ -367,6 +376,33 @@ test("queued cancellation is acknowledged and removed before a native FIFO head 
     await api("/api/tabs/82/dialoghandle",{dialogId:"native-dialog-82",accept:true});
     await Promise.all([paused,queued]);
   }
+});
+
+test("finish waits for claims already in progress and cannot abandon them after reporting completion",async()=>{
+  const client=new BridgeClient({url:base,autoStart:false}),agentId="concurrent-grant";
+  try {
+    const acquire=client.run("browser_ensure_session",{tabId:84,agentId});
+    for(let i=0;i<100 && !localControls.has(84);i++)await pause(5);
+    assert.ok(localControls.has(84));
+    const finish=client.run("browser_session",{agentId,action:"finish"});
+    const [,result]=await Promise.all([acquire,finish]);
+    assert.deepEqual(result.data.pages.map(p=>p.tabId),[84]);
+    await pause(20);assert.equal(localControls.has(84),false);
+  }finally{await client.releaseControls();client.close();}
+});
+test("an old finish receipt cannot remove a replacement lease from the adapter's renewal list",async()=>{
+  const client=new BridgeClient({url:base,autoStart:false}),agentId="finish-receipt";
+  const key=client.identity(agentId).owner+":85",finish={action:"finish",agentId,requestId:"receipt-85"};
+  try{
+    await client.run("browser_ensure_session",{tabId:85,agentId});
+    const first=await client.run("browser_session",finish);
+    assert.equal(client.claims.has(key),false);
+    const next=await client.run("browser_ensure_session",{tabId:85,agentId});
+    const replay=await client.run("browser_session",finish);
+    assert.deepEqual(replay.data,first.data);
+    assert.equal(client.claims.get(key)?.sessionId,next.data.sessionId);
+    assert.equal(localControls.get(85)?.id,next.data.sessionId);
+  }finally{await client.releaseControls();client.close();}
 });
 
 test("old extension and disconnected transport report non-writable diagnostic state",async()=>{

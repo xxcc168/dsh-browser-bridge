@@ -10,6 +10,8 @@ import {once} from "node:events";
 import {verifyControlBanner} from "./control-banner-scenarios.mjs";
 import {verifySearchAndMovedTabs} from "./window-scope-scenarios.mjs";
 
+import {verifyBoundaries,verifyRestart} from "./recovery-scenarios.mjs";
+import {verifyHandoff} from "./handoff-scenarios.mjs";
 import {verifyEnhancements} from "./enhanced-scenarios.mjs";
 import {privatePipe,withPopup,verifySitePolicy} from "./extension-fixture.mjs";
 
@@ -122,14 +124,18 @@ try {
   console.log("PASS real popup activation: trusted click, debugger permission present");
   await connection.send("Target.closeTarget",{targetId:popupTarget});
   await until(async()=>{const state=await (await fetch(base+"/api/status")).json();return state.connected;},"isolated extension connection");
-  // Run the unmodified live MCP workflow against this disposable browser, never the user's shared bridge.
+  // Exercise all MCP registrations against the isolated loopback site. Its grants are temporary.
   if(process.argv.includes("--live-release")){
+    const id=await workerEval("chrome.tabs.create({url:'"+base+"/test',active:true}).then(t=>t.id)");
+    await until(()=>workerEval("chrome.tabs.get("+id+").then(t=>t.status==='complete')"),"permission fixture");
+    await withPopup({connection,worker,until},({grant})=>grant(id,"standard",["observe","snapshot","input","capture","viewport","files","downloads","temporary"]));
+    await workerEval("chrome.tabs.remove("+id+").then(()=>true)");
     const live=spawn(process.execPath,[join(root,"scripts","live-browser-smoke.mjs")],{cwd:root,windowsHide:true,stdio:"inherit",
-      env:{...process.env,DSH_BRIDGE_URL:base,DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_AUTOSTART:"false"}});
+      env:{...process.env,DSH_TEST_ISOLATED:"1",DSH_TEST_ARTIFACTS:join(temporary,"release"),DSH_BRIDGE_URL:base,DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_AUTOSTART:"false"}});
     const [code,signal]=await once(live,"exit");assert.equal(code,0,"isolated live release acceptance failed: "+(signal || code));
   }
-  const api=async(path,body)=>{
-    const response=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-DSH-Owner":owner},
+  const api=async(path,body,taskOwner=owner)=>{
+    const response=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-DSH-Owner":taskOwner},
       body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(35000)});
     return {status:response.status,data:await response.json()};
   };
@@ -158,9 +164,10 @@ try {
   const observed=await api("/api/tabs/"+tabId+"/dialog");assert.equal(observed.data.observation,"monitoring",JSON.stringify(observed.data));
   // Verify trusted banner interactions on the same isolated fixture before opening native modals.
   const popup=fn=>withPopup({connection,worker,until},fn);
-  const env={popup,workerEval,api,until,tabId,base,other,seed,connection,temporary};
+  const env={popup,workerEval,api,until,tabId,base,other,seed,connection,temporary,worker,isChrome:/chrome\.exe$/i.test(browserPath)};
   await verifyEnhancements(env);
   await verifySitePolicy(env);
+  if(!process.env.DSH_TEST_DOWNLOAD_RECORDS)await verifyBoundaries(env);
   await verifyControlBanner({...env,artifacts:join(temporary,"pictures")});
   for(const fixture of [
     {selector:"#blank-alert",type:"alert",accept:true,expected:"alert closed"},
@@ -208,8 +215,10 @@ try {
   const unknown=await stoppedClick;assert.equal(unknown.data.state,"unknown");
   await until(()=>workerEval("!tabControls.has("+tabId+") && ![...runningControls.values()].some(operation=>operation.tabId==="+tabId+")"),"actual suspended work drain");
   console.log("PASS real native stop: immediate acknowledgement, original task fenced, manual recovery does not replay SQL or commands");
+  if(!process.env.DSH_TEST_DOWNLOAD_RECORDS){await verifyHandoff(env);await verifyRestart(env);}
   console.log(JSON.stringify({browser:basename(browserPath),bridgeVersion:JSON.parse(readFileSync(join(root,"package.json"),"utf8")).version,
-    isolated:true,taskWindow:true,controlBanner:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
+    isolated:true,manifestVariant:process.env.DSH_TEST_DOWNLOAD_RECORDS?"download-grant":"default",
+    recovery:process.env.DSH_TEST_DOWNLOAD_RECORDS?"not-run":env.isChrome?"worker":"extension",taskWindow:true,controlBanner:true,blankAlert:true,confirmCancel:true,promptReply:true,beforeUnload:true,stopWhileNativeModal:true},null,2));
 } finally {
   // Only the debugger endpoint from our fresh profile is allowed to close this test browser.
   if(connection)await connection.send("Browser.close").catch(()=>{});

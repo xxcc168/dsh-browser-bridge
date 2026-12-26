@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {webcrypto} from "node:crypto";
 import {manifest,validate} from "../lib/runtime.js";
 const source=readFileSync(new URL("../extension/background.js",import.meta.url),"utf8");
 const pageCode=source.slice(source.indexOf("async function pageAction"),source.indexOf("chrome.alarms.create"));
@@ -90,7 +91,7 @@ test("force reconnect changes socket; stale close and replies cannot poison repl
     send(raw){this.sent.push(JSON.parse(raw));}
     open(){this.readyState=1;this.onopen?.();}
   }
-  const context={WebSocket:Socket,chrome:{storage:{local:{get:async()=>({wsUrl:url})},session:{get:async defaults=>defaults,set:async()=>{}}},runtime:{getManifest:()=>({name:"test",version:"1.2.0"})}},
+  const context={WebSocket:Socket,crypto:webcrypto,TextEncoder,chrome:{storage:{local:{get:async()=>({wsUrl:url})},session:{get:async defaults=>defaults,set:async()=>{}}},runtime:{getManifest:()=>({name:"test",version:"1.2.0"})}},
     console,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}};
   vm.createContext(context);
   // Match the worker's imported control and native-dialog modules, without a browser dependency.
@@ -107,6 +108,15 @@ test("force reconnect changes socket; stale close and replies cannot poison repl
   await new Promise(r=>setImmediate(r));
   finish({clicked:true});await Promise.all([a,b]);assert.equal(calls,1);
   const replies=sockets[1].sent.filter(x=>x.type==="response");assert.equal(replies.length,2);
+  // The short-term deduplication journal must not keep raw SQL, credentials or full input text.
+  context.runCommand=async()=>({typed:true});
+  const action={type:"command",id:"typed",command:{action:"type",text:"sample-private-input"}};
+  await context.handleMessage(sockets[1],JSON.stringify(action));
+  const signature=await vm.runInContext('results.get("typed").signature',context);
+  assert.match(signature,/^[a-f0-9]{64}$/);
+  action.command.text="changed";
+  await context.handleMessage(sockets[1],JSON.stringify(action));
+  assert.equal(sockets[1].sent.at(-1).error,"REQUEST_ID_CONFLICT");
 });
 test("shared manifest validates nested batch data and numeric budgets",()=>{
   const batch=manifest.tools.find(t=>t.name==="browser_batch").inputSchema;

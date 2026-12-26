@@ -3,17 +3,17 @@ import vm from "node:vm";
 import {webcrypto} from "node:crypto";
 
 // Use only the worker's public message and control interfaces. The fixture implements Chrome's API boundary.
-export async function worker(){
+export async function worker(local,session,debuggerOverrides={}){
   const events={},on=name=>({addListener:fn=>(events[name]??=[]).push(fn)});
   const settings={},messages=[],tab={id:5,windowId:7,url:"https://test.example/app?id=1",title:"Private title"};
   const store=()=>{const data={};return {get:async d=>({...d,...data}),set:async d=>Object.assign(data,d)};};
   class Socket {static OPEN=1;static CONNECTING=0;constructor(){this.readyState=1;}send(s){messages.push(JSON.parse(s));}}
   const chrome={runtime:{id:"fixture",getURL:p=>"chrome-extension://fixture/"+p,getManifest:()=>({name:"fixture",version:"1"}),onMessage:on("ui")},
-    storage:{local:store(),session:store()},permissions:{contains:async()=>true},
-    tabs:{get:async()=>({...tab}),query:async()=>[{...tab}],onUpdated:on("update"),onAttached:on("move"),onRemoved:on("remove")},
+    storage:{local:local || store(),session:session || store()},permissions:{contains:async()=>true},
+    tabs:{get:async()=>({...tab}),query:async()=>[{...tab}],onUpdated:on("update"),onActivated:on("activate"),onMoved:on("reorder"),onAttached:on("move"),onRemoved:on("remove")},
     scripting:{executeScript:async()=>[{frameId:0,documentId:"document-A",result:{url:tab.url}}]},
     action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{},setTitle:async()=>{}},
-    alarms:{create(){},onAlarm:on("alarm")},debugger:{onDetach:on("detach"),onEvent:on("debug"),attach:async()=>{},detach:async()=>{},sendCommand:async()=>({})}};
+    alarms:{create(){},onAlarm:on("alarm")},debugger:{onDetach:on("detach"),onEvent:on("debug"),attach:async()=>{},detach:async()=>{},sendCommand:async()=>({}),...debuggerOverrides}};
   const ctx=vm.createContext({chrome,WebSocket:Socket,crypto:webcrypto,console,URL,atob,btoa,setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),clearTimeout,setInterval:()=>0,clearInterval(){},TextEncoder,TextDecoder,structuredClone});
   ctx.importScripts=(...names)=>names.forEach(f=>vm.runInContext(readFileSync(new URL("../extension/"+f,import.meta.url),"utf8"),ctx,{filename:f}));
   ctx.importScripts("background.js");await new Promise(r=>setImmediate(r));

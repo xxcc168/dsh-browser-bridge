@@ -1,6 +1,6 @@
 "use strict";
 // Shared by the HTTP service and all adapters. A version number alone never grants access.
-const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1"];
+const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1"];
 function requiredCapabilities(action,params) {
   const flags=[];
   if(action==="dialog" || action==="dialoghandle")flags.push("native-dialog-v1");
@@ -12,6 +12,7 @@ function requiredCapabilities(action,params) {
   if(action==="viewport")flags.push("viewport-v1");
   if(action==="file")flags.push("files-v1");
   if(action==="download" || params.downloadId!==undefined)flags.push("downloads-v1");
+  if(action==="finish" || action==="keep" || (action==="open" && params.temporary===true))flags.push("handoff-v1");
   return flags;
 }
 function requirements(action,params={}) {

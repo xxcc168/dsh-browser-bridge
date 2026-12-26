@@ -12,9 +12,9 @@
 | `npm run cli -- status` | 检查服务、扩展协议、连接和占用 |
 | `npm run check` | 所有源码语法检查、工具注册与目录完整性检查 |
 | `npm test` | 隔离端口运行行为与 MCP 集成测试，不操作用户页面 |
-| `npm run test:native-browser` | 用已安装 Chromium、临时配置与随机端口验收控制条拖动/折叠和原生弹窗，不下载浏览器、不接入共享 8765；控制条截图写入忽略的 .verify/ |
-| `npm run test:native-browser -- --live-release` | 在同一临时浏览器中增加完整的真实 MCP 发布验收（含真实等待 300 秒、固定公开搜索），无需重启日常 Chrome 或共享服务 |
-| `npm run test:live-browser` | 发布前显式验收现有 Chrome/MCP：仅新建本地测试页，检查 27 个工具、真实弹窗、五分钟保持和固定公开搜索；截图/报告写入忽略的 .verify/ |
+| `npm run test:native-browser` | 用已安装的 Chromium、临时配置和随机端口验证权限、观测、输入、截图、文件、任务交接及原生弹窗。测试页和下载均为本机夹具，临时目录在退出时清理 |
+| `npm run test:native-browser -- --live-release` | 在同类隔离配置中增加真实 MCP 全工具、四分钟保持与五分钟空闲释放和本机模拟搜索验收 |
+| `npm run test:live-browser` | 发布前显式验收现有 Chrome/MCP：仅新建本地测试页，检查工具注册、原有工作流、真实弹窗、四分钟保持与五分钟空闲释放和固定公开搜索；截图/报告写入忽略的 .verify/ |
 | `npm run icons` | 用内置编码器生成 extension/icons 下的三个 PNG |
 
 MCP 宿主直接执行 `node <项目绝对路径>/examples/mcp-server.mjs`。不要通过 npm 向 stdio 注入命令日志。长期共享时可独立启动 bridge；若由某个适配器自启，该适配器退出可能停止其子服务。
@@ -57,7 +57,7 @@ bridge 的时间配置需使用正整数毫秒，修改后重启服务；不要�
 
 ### 运行版本核验与控制保持
 
-包、锁文件、工具 manifest、Chrome manifest 的源码版本统一为 1.7.0。任务空闲时再升级：重启 bridge、重载扩展，并重连所用宿主的 MCP/DSH 适配器。`browser_status` 应显示三端 1.7.0、`versionsMatch=true` 和 `taskWindowAvailable=true`。只修改磁盘或只重启一端不会完成升级。
+包、锁文件、工具 manifest、Chrome manifest 的源码版本统一为 2.0.0。任务空闲时再升级：重启 bridge、重载扩展，并重连所用宿主的 MCP/DSH 适配器。`browser_status` 应显示三端 2.0.0、`versionsMatch=true` 和 `taskWindowAvailable=true`。只修改磁盘或只重启一端不会完成升级。
 
 controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=20000。延长保持不会把每次工具请求改成五分钟，也不允许续租无限延长空闲占用或移交未结束的脚本。
 
@@ -69,11 +69,11 @@ controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=2000
 
 ### 原生弹窗启用与权限故障
 
-若点击启用出现 `Only permissions specified in the manifest may be requested`，先检查是否仍运行旧扩展清单或代码。当前版本在清单中声明 debugger 必需权限，不使用可选权限申请；历史原因见 [CHANGELOG](../CHANGELOG.md#原生弹窗开发修订)。
+若点击启用出现 `Only permissions specified in the manifest may be requested`，先检查是否仍运行旧扩展清单或代码。当前版本在清单中声明 debugger 必需权限，只在标准下载记录功能上使用可选权限。历史原因见 [CHANGELOG](../CHANGELOG.md#原生弹窗开发修订)。
 
-在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 1.7.0，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
+在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 2.0.0，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
 
-`npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证页面控制条的真实鼠标/键盘折叠、仅圆点和展开按钮的折叠态、拖动阈值、展开后停止/允许、续租保留、窄窗口及长任务名边界，并验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。控制条展开、折叠、移动和窄窗口截图保存在忽略的 `.verify/control-banner-*.png`。截图和调试输入仅针对隔离浏览器的本地测试页。
+`npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证页面控制条的真实鼠标/键盘折叠、仅圆点和展开按钮的折叠态、拖动阈值、展开后停止/允许、续租保留、窄窗口及长任务名边界，并验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。隔离运行的控制条截图保存在本次临时目录，退出时清理。截图和调试输入仅针对隔离浏览器的本地测试页。
 
 版本沿革见 [CHANGELOG](../CHANGELOG.md)。日期命名的实施与验收记录保留历史验证边界，不代替上述当前运维步骤。
 
@@ -82,8 +82,18 @@ controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=2000
 - 无法连接：先检查 Node、已有依赖与端口占用。不要因认证失败或端口已有其他服务而反复拉起进程。
 - connected=false：确认扩展已启用，弹窗中的服务地址/令牌一致；不要加载两个相同桥接扩展。
 - TAB_OCCUPIED：另一个任务占用页面。完成后主动 release，或等待租约/空闲回收；用户可通过页面提示或扩展弹窗停止控制。
-- CONTROL_STOPPED：用户终止了旧任务，agent 不应自动换身份抢回。用户可点击“允许旧任务”恢复资格。
+- CONTROL_STOPPED：用户终止了旧任务，agent 不应自动换身份抢回。用户可在扩展弹窗点击“允许旧任务”恢复资格。
 - stopping：有尚未结束的脚本，系统等待结束或确认 document 替换后才交接。停止不会撤销已经发生的业务副作用。
 - 磁盘升级但行为未变化：检查服务进程和 MCP 是否已重启、Chrome 是否已重新加载正确目录。
 
 仓库忽略依赖、产物、环境文件和本机 npm 配置，保留扩展 PNG 图标。Git 初始化不会产生提交；提交和推送须由用户明确授权。
+
+## 2.0 增强能力的启停与回退
+
+先检查 `browser_status` 的实际三端版本、协议 3、首窗和协商能力，再核对站点规则。用户按[增强指南](enhanced.md)逐项授权。先在本机测试页确认操作，业务站点按独立许可使用。可仅关闭单项，清空所有勾选后保留原有操作，敏感站点单独设为只读或拒绝。
+
+升级前保存未知请求号与页面证据，停止监控并复核文件和指针，恢复临时视口后交还页面。先关闭有问题的增强能力。如需回退，保留本地未提交工作，恢复一套经确认的同版本服务、扩展和适配器，在任务空闲时分别重启或重载。重新检查实时版本和连接代次。旧版不识别新版站点规则，不能依赖旧版维持只读约束。
+
+[Chrome 存储文档](https://developer.chrome.com/docs/extensions/reference/api/storage)说明，重新加载扩展会清空会话存储。先处理未完成的请求再重载。若发现调试提示已取消，先检查是否仍有开发者工具或另一任务占用。仅用户可从扩展弹窗恢复。状态与断线核对步骤见[增强指南](enhanced.md#断线后怎样恢复)。
+
+复核可选下载权限时，可在 PowerShell 中为隔离测试临时设置 `DSH_TEST_DOWNLOAD_RECORDS=1`。该选项只修改临时副本的清单，不能替代用户对标准权限弹窗的选择。测试后移除本次设置的环境变量。日常运行和默认验收都应保持可选权限。

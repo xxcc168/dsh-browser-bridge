@@ -29,7 +29,7 @@ function siteSnapshot(tab) {
   for(const [group,info] of featureGroups) {
     const allowed=!!origin && rule.mode!=="deny" && (rule.mode!=="readonly" || info.read) && rule.allow.includes(group);
     const reason=!allowed?"SITE_PERMISSION_REQUIRED":!lease || !activeControl(tab.id,lease.owner,lease.id)?"CONTROL_REQUIRED":
-      info.debug!==false && debug.blocked?"DEBUGGER_STOPPED":null;
+      info.debug!==false?debug.reason:null;
     features[group]={supported:true,allowed,available:!reason,reason};
   }
   return {origin,mode:rule.mode,scope:rule.scope,allow:rule.allow,features,debugger:debug,viewport:viewportStatus(tab.id)};
@@ -46,6 +46,19 @@ function invalidateTab(tabId,reason) {
   for(const cleanup of cleanupHooks)try{waits.push(cleanup(tabId,reason));}catch(error){console.warn("DSH cleanup",reason,error.message);}
   return Promise.allSettled(waits);
 }
+// Capture includes child pixels even though ordinary DOM reads are frame-scoped. Inspect origins
+// only when a denial exists, before focus/capture and again before delivering any image bytes.
+async function checkCaptureOrigins(tabId) {
+  if(![...siteRules.values()].some(rule=>rule.mode==="deny"))return;
+  assertNativeDialogClear(tabId);
+  const frames=await chrome.scripting.executeScript({target:{tabId,allFrames:true},
+    func:()=>({url:location.origin,children:window.frames.length})}).catch(()=>[]);
+  for(const frame of frames)if(siteRules.get(siteOrigin(frame.result?.url))?.mode==="deny")
+    throw new Error("SITE_DENIED: 页面含已拒绝的嵌入站点，不提供截图");
+  if(!frames.some(f=>f.frameId===0) || frames.some(f=>!Number.isInteger(f.result?.children)) ||
+     frames.reduce((total,f)=>total+f.result.children,1)!==frames.length)
+    throw new Error("FRAME_UNAVAILABLE: 无法完整核验截图内的嵌入站点");
+}
 function trackSite(tab) {
   const origin=siteOrigin(tab.url);
   // Never reuse a prior allow decision while a redirect to a denied origin is pending.
@@ -55,7 +68,7 @@ function trackSite(tab) {
   return checkSite(tab.id,tab.url);
 }
 async function sitePopup(msg) {
-  await Promise.all([controlReady,siteReady]);
+  await Promise.all([controlReady,siteReady,debugReady,viewportReady]);
   const tab=await chrome.tabs.get(msg.tabId),origin=siteOrigin(tab.url),lease=tabControls.get(tab.id);
   if(!origin || (msg.origin!==undefined && msg.origin!==origin))throw new Error("SITE_CHANGED: 请在当前 HTTP(S) 站点重新打开扩展");
   if(msg.type==="dsb-resume-debugger") {

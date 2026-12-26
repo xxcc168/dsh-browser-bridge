@@ -16,11 +16,14 @@ const WAIT_CONNECT_MS = Number(process.env.DSH_BRIDGE_WAIT || 12000);
 const COMMAND_TIMEOUT_MS = Number(process.env.DSH_BRIDGE_TIMEOUT || 30000);
 const TOKEN = process.env.DSH_BRIDGE_TOKEN || "";
 const startedAt=Date.now(), instanceId=randomUUID();
-const pending=new Map(), records=new Map(), controlRequests=new Map();
+const pending=new Map(), records=new Map(), controlRequests=new Map(),finishingOwners=new Set(),pendingClaims=new Map();
+// Keep a second copy of confirmed window restrictions only for the lifetime of this service.
+// A full extension reload can clear storage.session even though the original windows are still open.
+const boundWindows=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport","file","download"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport","file","download","finish"]);
 const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events","snapshot"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
@@ -46,7 +49,16 @@ function syncControl(lease,action) {
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{controlRequests.delete(id);reject(error("CONTROL_SYNC_TIMEOUT","控制状态同步未确认",504,false));},5000);
     controlRequests.set(id,{socket,resolve,reject,timer,generation:connectionGeneration});
-    socket.send(JSON.stringify({type:"control",id,action,instanceId,lease:{...controls.public(lease),id:lease.id,owner:lease.owner}}));
+    socket.send(JSON.stringify({type:"control",id,action,instanceId,boundWindowId:boundWindows.get(lease.owner),
+      lease:{...controls.public(lease),id:lease.id,owner:lease.owner}}));
+  }).then(reply=>{
+    const windowId=reply.snapshot?.boundWindowId;
+    if(["grant","renew"].includes(action) && Number.isInteger(windowId) && windowId>=0) {
+      if(boundWindows.has(lease.owner) && boundWindows.get(lease.owner)!==windowId)
+        throw error("WINDOW_SCOPE_MISMATCH","扩展与服务的窗口绑定不一致，请核验原页面",409,false);
+      boundWindows.set(lease.owner,windowId);
+    }
+    return reply;
   });
 }
 function enqueueWrite(task,ctx) {
@@ -93,7 +105,7 @@ wss.on("connection",sock=>{
       else {
         const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
-        const uncertain=WRITE_ACTIONS.has(request.action) && (["FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
+        const uncertain=WRITE_ACTIONS.has(request.action) && (["ACTION_UNCONFIRMED","FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
           (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
         request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }
@@ -108,6 +120,11 @@ wss.on("connection",sock=>{
         for(const l of controls.leases.values()) {
           if(controls.blocked.get(l.tabId)?.has(l.owner)){void controls.revoke(l,"user_stopped",true);continue;}
           if(l.state==="stopping") {void syncControl(l,"revoke").then(r=>{if(r.drained)controls.drained(l.tabId,l.id);}).catch(()=>{});}
+          // Missing worker state is not proof that an old positive lease may be installed again.
+          else if(extInfo.capabilities?.includes("handoff-v1") &&
+            !(msg.controls || []).some(item=>item.tabId===l.tabId && item.owner===l.owner &&
+              (item.sessionId || item.id)===l.id && item.state==="active"))
+            void controls.revoke(l,"worker_restarted");
           else void syncControl(l,"grant").catch(()=>controls.revoke(l,"reconnect_failed"));
         }
       }
@@ -180,7 +197,7 @@ async function sendCommand(action,params,ctx) {
     if(ctx.signal.aborted) return abort();
     try {
       ctx.dispatched=true;if(ctx.record){ctx.record.state="dispatched";ctx.record.dispatchedAt ??= Date.now();ctx.record.updatedAt=Date.now();}
-      sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,transferId,
+      sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,transferId,boundWindowId:boundWindows.get(ctx.owner),
         leaseId:ctx.lease?.id,owner:ctx.owner,
         command:{...params,action,...(action==="open"?{provisionalId:ctx.openLeaseId ||= randomUUID(),agentName:ctx.ownerName,
           leaseExpiresAt:Date.now()+controls.leaseMs}:{})}}),err=>{if(err)finish(disconnected());});
@@ -195,8 +212,37 @@ function validateActionResult(action,data) {
   if(action==="evaluate" && data?.ok===false) throw error("EVALUATE_FAILED",data.error || "JS 执行失败",422);
   return data;
 }
+// Only the bridge can choose the current task's leases. Never accept a list of close targets from callers.
+async function endTask(body,ctx) {
+  // Close admission before taking the lease snapshot. An earlier ensure may still be awaiting
+  // a revoke ACK and may not even have installed its replacement lease yet.
+  await Promise.allSettled([...(pendingClaims.get(ctx.owner) || [])]);
+  const own=()=>[...controls.leases.values()].filter(l=>l.owner===ctx.owner);
+  await Promise.allSettled(own().filter(l=>l.state==="acquiring").map(l=>l.ready));
+  checkContext(ctx);
+  const leases=own().filter(l=>l.state==="active");
+  const draining=own().filter(l=>l.state==="stopping").map(l=>({tabId:l.tabId,sessionId:l.id,
+    disposition:"kept",reason:"operation_draining",released:false}));
+  const targets=leases.map(l=>({tabId:l.tabId,leaseId:l.id}));
+  try {
+    const result=targets.length?
+      await sendCommand("finish",{targets,closeTemporary:body.closeTemporary===true,keepTabIds:body.keepTabIds || []},ctx):
+      {pages:[],closed:0,state:"finished"};
+    // Echo only this owner's targeted generation. A cached receipt is never a release of a later lease.
+    if(!Array.isArray(result?.pages) || result.pages.length!==targets.length ||
+       result.pages.some((p,i)=>p?.tabId!==targets[i].tabId || !["kept","closed","skipped","unknown"].includes(p.disposition)))
+      throw error("HANDOFF_UNCONFIRMED","交接回执不完整，请核验任务页面，勿再次关页",502,false);
+    const pages=result.pages.map((p,i)=>({...p,sessionId:targets[i].leaseId})).concat(draining);
+    const state=pages.some(p=>p.disposition==="unknown")?"unknown":pages.some(p=>!p.released)?"stopping":"finished";
+    return {pages,closed:pages.filter(p=>p.disposition==="closed").length,state};
+  }finally{
+    // A lost acknowledgement cannot trigger another attempt to close tabs. Quarantine remaining leases.
+    if(ctx.dispatched)for(const lease of leases)if(controls.leases.get(lease.tabId)===lease)void controls.revoke(lease,"task_finished");
+  }
+}
 async function perform(action,body,ctx) {
   checkContext(ctx);
+  if(action==="finish")return endTask(body,ctx);
   const result=validateActionResult(action,await sendCommand(action,body,ctx));
   if(action==="listTabs")return result.map(t=>({...t,control:controls.public(controls.leases.get(t.id))}));
   if(action==="close")controls.closeTab(ctx.tabId);
@@ -248,10 +294,16 @@ function sessionView(tabId,owner,sessionId,confirmation) {
   const remote=verified?snapshot.control:null;
   const blocked=!!(controls.blocked.get(tabId)?.has(owner) || (verified && snapshot.blocked));
   const matches=!!(l && remote && l.id===remote.id && l.owner===remote.owner);
-  const site=verified?snapshot.site:undefined;
+  let site=verified?snapshot.site:undefined;
   const denied=site?.mode==="deny";
   const valid=!!(!denied && verified && snapshot.tab && matches && !blocked && l.owner===owner && l.state==="active" &&
     remote.state==="active" && now<Math.min(l.expiresAt,remote.expiresAt) && (!sessionId || sessionId===l.id));
+  // A competing task must not inherit the current holder's lease-scoped permission or recovery path.
+  if(site?.features && !valid) {
+    const temporary=site.scope==="lease";
+    site={...site,...(temporary?{allow:[]}:{}),features:Object.fromEntries(Object.entries(site.features).map(([group,value])=>
+      [group,{...value,allowed:!temporary && value.allowed,available:false,reason:"CONTROL_REQUIRED"}]))};
+  }
   const current=remote || l;
   const currentOwner=current?.owner;
   const occupied=!!(currentOwner && currentOwner!==owner);
@@ -264,6 +316,7 @@ function sessionView(tabId,owner,sessionId,confirmation) {
     reason==="TAB_NOT_FOUND"?"list_tabs":occupied?"wait_for_owner":draining?"wait_for_drain":"ensure_session";
   const expiresAt=valid?Math.min(l.expiresAt,remote.expiresAt):current?.expiresAt || null;
   // A stopped/competing task may see blocker metadata, never native prompt/message contents.
+  const canHandle=valid && site?.mode!=="readonly";
   const native=verified?snapshot.dialog:null;
   const dialog=native && !valid && native.active?{...native,active:{id:native.active.id,type:native.active.type,
     blank:native.active.blank,openedAt:native.active.openedAt}}:native;
@@ -276,9 +329,9 @@ function sessionView(tabId,owner,sessionId,confirmation) {
       agentName:current.agentName || current.name,isCurrentTask:currentOwner===owner}:null,
     sessionId:l?.owner===owner?l.id:null,state:valid?"active":reason,reason,
     expiresAt,remainingLeaseMs:expiresAt?Math.max(0,expiresAt-now):0,idleExpiresAt:l?l.lastActivity+controls.idleMs:null,
-    canRead:valid,canWrite:valid && site?.mode!=="readonly",site,capabilityScope:"tab_control",reacquireAllowed,dialog,pageBlocked:!!(dialog?.active || dialog?.blocked),
-    recovery:{action:dialog?.active?(valid && dialog.known?"handle_native_dialog":"user_handle_native_dialog"):dialog?.blocked?"user_check_page_blocker":action,
-      tool:dialog?.active && valid && dialog.known?"browser_handle_dialog":dialog?.blocked?null:action==="ensure_session"?"browser_ensure_session":action==="list_tabs"?"browser_tabs":null,
+    canRead:valid,canWrite:valid && site?.mode!=="readonly",site,page:verified?snapshot.page:undefined,capabilityScope:"tab_control",reacquireAllowed,dialog,pageBlocked:!!(dialog?.active || dialog?.blocked),
+    recovery:{action:dialog?.active?(canHandle && dialog.known?"handle_native_dialog":"user_handle_native_dialog"):dialog?.blocked?"user_check_page_blocker":action,
+      tool:dialog?.active && canHandle && dialog.known?"browser_handle_dialog":dialog?.blocked?null:action==="ensure_session"?"browser_ensure_session":action==="list_tabs"?"browser_tabs":null,
       automaticRetryAllowed:false}};
 }
 function recoveryDetails(code,tabId,owner,state,requestId,confirmation) {
@@ -294,7 +347,7 @@ function recoveryDetails(code,tabId,owner,state,requestId,confirmation) {
 async function describeFailure(code,tabId,owner,state,requestId) {
   let confirmation;
   if(Number.isInteger(tabId) && owner && supportsSessions() &&
-    (/^(CONTROL_|SESSION_|TAB_OCCUPIED|TAB_NOT_FOUND|NATIVE_DIALOG_|DIALOG_|PAGE_SCRIPT_)/.test(code || "") || state==="unknown")) {
+    (/^(CONTROL_|SESSION_|TAB_OCCUPIED|TAB_NOT_FOUND|SITE_|DEBUGGER_|VIEWPORT_|NATIVE_DIALOG_|DIALOG_|PAGE_SCRIPT_)/.test(code || "") || state==="unknown")) {
     try {confirmation=await syncControl({tabId,owner},"inspect");}catch{/* Unverified state stays explicitly non-writable. */}
   }
   return recoveryDetails(code,tabId,owner,state,requestId,confirmation);
@@ -314,8 +367,26 @@ function publicRecord(r) {
     ...(r.error?{error:r.error,code:r.code}:{}),
     ...(serialized.length>16000?{resultPreview:serialized.slice(0,16000),truncated:true}:{result})};
 }
+// Track explicit claims and delivery marks until acknowledged. Status and emergency release stay available.
 async function session(body,owner,name) {
   controls.assertOwner(owner);
+  if(!["ensure","acquire","keep"].includes(body.action))return handleSession(body,owner,name);
+  if(finishingOwners.has(owner))throw error("TASK_FINISHING","本任务正在交还控制",409);
+  const set=pendingClaims.get(owner) || new Set(),operation=handleSession(body,owner,name);
+  pendingClaims.set(owner,set);set.add(operation);
+  try{return await operation;}
+  finally{set.delete(operation);if(!set.size)pendingClaims.delete(owner);}
+}
+async function handleSession(body,owner,name) {
+  if(body.action==="keep") {
+    requireCapabilities("keep",body);
+    const l=controls.leases.get(body.tabId);
+    if(!body.sessionId || l?.id!==body.sessionId || l.owner!==owner)throw error("SESSION_EXPIRED","请提供当前租约",409);
+    controls.check(l,owner);
+    const result=await syncControl(l,"keep");
+    if(!result.kept)throw error("KEEP_UNCONFIRMED","交付标记未确认",409);
+    return {kept:true,tabId:body.tabId};
+  }
   if(["status","ensure"].includes(body.action)) {
     if(!Number.isInteger(body.tabId) || body.tabId<0)throw error("INVALID_ARGUMENT","tabId 必填");
     if(!supportsSessions())return sessionView(body.tabId,owner,body.sessionId);
@@ -419,9 +490,11 @@ const server=http.createServer(async(req,res)=>{
     }
     const body=await readBody(req);
     requestTab=body?.tabId;
-    if(req.method==="POST" && url.pathname==="/api/sessions") return sendJson(res,200,await session(body,owner,ownerName));
+    const finish=req.method==="POST" && url.pathname==="/api/sessions" && body?.action==="finish";
+    if(req.method==="POST" && url.pathname==="/api/sessions" && !finish)return sendJson(res,200,await session(body,owner,ownerName));
     let action,tabId;
-    if(url.pathname==="/api/tabs") action=req.method==="GET"?"listTabs":req.method==="POST"?"open":null;
+    if(finish)action="finish";
+    else if(url.pathname==="/api/tabs") action=req.method==="GET"?"listTabs":req.method==="POST"?"open":null;
     else if(url.pathname==="/api/tabs/active" && req.method==="GET") action="getActive";
     else {
       const m=/^\/api\/tabs\/(\d+)(?:\/([a-z]+))?$/.exec(url.pathname);
@@ -432,7 +505,11 @@ const server=http.createServer(async(req,res)=>{
         if(action!=="close" && !(action==="screenshot" && req.method==="POST") && req.method!==(getActions.includes(action)?"GET":"POST")) action=null;
       }
     }
-    if(!ACTIONS.has(action)) throw error("NOT_FOUND","未知接口",404);
+    if(!ACTIONS.has(action) || (action==="finish" && !finish))throw error("NOT_FOUND","未知接口",404);
+    if(finish && (url.search || Object.keys(body).some(k=>!["action","keepTabIds","closeTemporary"].includes(k)) ||
+       (body.closeTemporary!==undefined && typeof body.closeTemporary!=="boolean") ||
+       (body.keepTabIds!==undefined && (!Array.isArray(body.keepTabIds) || body.keepTabIds.length>100 ||
+         body.keepTabIds.some(id=>!Number.isInteger(id) || id<0)))))throw error("INVALID_ARGUMENT","finish 只能指定保留列表及是否回收临时页");
     requestTab=tabId;
     if(!body || typeof body!=="object" || Array.isArray(body)) throw error("INVALID_ARGUMENT","body 必须是对象");
     const params={...body,...Object.fromEntries(url.searchParams),...(tabId!==undefined?{tabId}:{})};
@@ -468,6 +545,8 @@ const server=http.createServer(async(req,res)=>{
       }
       // Acquire/check before enqueue. A competing request is rejected here and
       // cannot wait for release and unexpectedly execute later.
+      if(finishingOwners.has(owner))throw error("TASK_FINISHING","本任务正在交还控制",409);
+      if(finish)finishingOwners.add(owner);
       const lease=tabId===undefined?null:controls.admit(tabId,owner,ownerName,sessionId);
       if(lease)lease.pending++;
       const controller=new AbortController();
@@ -483,13 +562,14 @@ const server=http.createServer(async(req,res)=>{
       record.promise=Promise.resolve(lease?.ready).then(()=>{record.admittedAt=Date.now();return WRITE_ACTIONS.has(action) && !statusOnly && action!=="dialoghandle"?enqueueWrite(task,ctx):task();})
         .then(result=>{
           record.result=result;
-          record.state=result?.ok===false?(result.state || "failed"):"succeeded";
+          record.state=result?.ok===false?(result.state || "failed"):finish && result?.state==="unknown"?"unknown":"succeeded";
           record.httpStatus=result?.ok===false?422:200;
         },err=>{
           record.error=err.message;record.code=err.code || "BRIDGE_ERROR";
           record.state=!err.definitive&&ctx.dispatched?"unknown":err.code==="CANCELLED"?"cancelled":"failed";
           record.httpStatus=err.statusCode || 502;
         }).finally(()=>{
+          if(finish)finishingOwners.delete(owner);
           clearTimeout(timeout);record.updatedAt=Date.now();
           if(lease){lease.pending--;lease.lastActivity=Date.now();}
           if(record.state==="unknown" && lease)void controls.revoke(lease,"unknown_result");
