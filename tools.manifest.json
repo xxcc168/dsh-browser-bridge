@@ -2688,5 +2688,48 @@
       "sideEffects": "write",
       "timeoutMs": 60000
     }
-  ]
+  ],
+  "profiles": {
+    "core": [
+      "browser_status",
+      "browser_tabs",
+      "browser_open",
+      "browser_navigate",
+      "browser_activate",
+      "browser_close",
+      "browser_read",
+      "browser_extract",
+      "browser_click",
+      "browser_type",
+      "browser_key",
+      "browser_wait",
+      "browser_eval",
+      "browser_screenshot",
+      "browser_search",
+      "browser_scroll",
+      "browser_check",
+      "browser_select",
+      "browser_hover",
+      "browser_frames",
+      "browser_batch",
+      "browser_request_status",
+      "browser_session",
+      "browser_session_status",
+      "browser_dialog",
+      "browser_handle_dialog",
+      "browser_ensure_session"
+    ],
+    "terminal": [
+      "browser_status",
+      "browser_tabs",
+      "browser_activate",
+      "browser_request_status",
+      "browser_session",
+      "browser_session_status",
+      "browser_dialog",
+      "browser_handle_dialog",
+      "browser_ensure_session",
+      "browser_terminal"
+    ]
+  }
 }

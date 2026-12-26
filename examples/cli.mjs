@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
-import {BridgeClient,manifest,errorText,saveImage} from "../lib/runtime.js";
-export const CLI_TOOLS=manifest.tools.map(t=>t.name.replace("browser_",""));
+import {BridgeClient,toolsForProfile,errorText,saveImage} from "../lib/runtime.js";
+// Keep the published inventory stable while tailoring command help to the active profile.
+const commands=profile=>toolsForProfile(profile).map(t=>t.name.replace("browser_",""));
+export const CLI_TOOLS=commands("all");
 export async function main(argv=process.argv.slice(2)) {
   const [cmd,...rest]=argv;
   if(!cmd || cmd==="help") {
-    console.log("browser-bridge CLI\n"+CLI_TOOLS.join(" | ")+"\ncall <browser_tool> <JSON>\ncall <browser_tool> --file <JSON文件>\nraw <METHOD> <path> [JSON]\n兼容: open <url> [--windowId=N] [--active], read <id> [--html], click <id> <selector> [--index=N], type <id> <selector> <text>, shot <id> [file.png]");
+    const tools=commands();
+    console.log(["browser-bridge CLI",tools.join(" | "),"call <browser_tool> <JSON>",
+      "call <browser_tool> --file <JSON文件>","raw <METHOD> <path> [JSON]",
+      "status | session_status <id> | ensure_session <id> [--full|--brief]",
+      ...(tools.includes("read")?["read <id> [--html|--delta|--cursor=游标]","extract <id> <selector> [max] [--compact]",
+        "batch <id> <JSON> [--compact]","open <url> [--windowId=N] [--active], click <id> <selector> [--index=N], type <id> <selector> <text>, shot <id> [file.png]"]:[])].join("\n"));
     return;
   }
   const client=new BridgeClient({autoStart:false,namespace:"cli"});
@@ -52,6 +59,8 @@ export async function main(argv=process.argv.slice(2)) {
         if(cursor!==undefined)args.cursor=cursor;
       }
       if(cmd==="read" && rest.includes("--html")) {
+        // This legacy shorthand uses rawRequest instead of run. Check its tool selection too.
+        client.tool(name);
         const identity=client.identity(flag("agentId") || process.env.DSH_AGENT_ID,process.env.DSH_AGENT_NAME);
         const data=await client.rawRequest("GET","/api/tabs/"+args.tabId+"/content?maxHtml=300000",undefined,identity);
         console.log(data.html || "");return;

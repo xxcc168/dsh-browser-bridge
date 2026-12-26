@@ -21,7 +21,8 @@ function schema(s) {
 }
 const client=new BridgeClient({log:message=>console.error("[browser-bridge]",message)});
 const server=new McpServer({name:manifest.package,version:manifest.version});
-for(const tool of manifest.tools) {
+// Only advertise the selected schemas. Default clients keep the complete inventory.
+for(const tool of client.tools) {
   const shape=Object.fromEntries(Object.entries(tool.inputSchema.properties).map(([key,value])=>[key,
     tool.inputSchema.required.includes(key)?schema(value):schema(value).optional()]));
   server.registerTool(tool.name,{

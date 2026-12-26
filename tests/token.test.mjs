@@ -283,3 +283,54 @@ test("CLI shorthand supports cross-invocation deltas and compact rows without ch
   await main(["extract","12",".cell","--agentId=short","--compact"]);
   assert.deepEqual(expandTable(JSON.parse(log.pop()).table),cells);
 });
+
+// Keep recovery tools visible in every profile. This narrows discovery, not site permissions.
+test("MCP, DSH and CLI expose matching opt-in profiles and reject hidden tool calls before HTTP",async t=>{
+  const {Client}=await import("@modelcontextprotocol/sdk/client/index.js");
+  const {StdioClientTransport}=await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const {fileURLToPath}=await import("node:url");
+  const {main}=await import("../examples/cli.mjs"),{apply}=await import("../lib/index.js");
+  const saved=process.env.DSH_BRIDGE_PROFILE;
+  t.after(()=>{if(saved===undefined)delete process.env.DSH_BRIDGE_PROFILE;else process.env.DSH_BRIDGE_PROFILE=saved;});
+  const help=[];
+  t.mock.method(console,"log",message=>help.push(message));
+  const entry=fileURLToPath(new URL("../examples/mcp-server.mjs",import.meta.url));
+  const names=manifest.tools.map(t=>t.name);
+  const terminal="status tabs activate request_status session session_status dialog handle_dialog ensure_session terminal"
+    .split(" ").map(k=>"browser_"+k);
+  for(const [profile,expected] of [["core",names.slice(0,27)],["terminal",terminal]]){
+    const list=[],dispose=[];
+    const mcp=new Client({name:"profile-test",version:"1"});
+    const env={...process.env,DSH_BRIDGE_AUTOSTART:"false",DSH_BRIDGE_URL:"http://127.0.0.1:1",DSH_BRIDGE_PROFILE:profile};
+    try{
+      await mcp.connect(new StdioClientTransport({command:process.execPath,args:[entry],env,stderr:"pipe"}));
+      assert.deepEqual((await mcp.listTools()).tools.map(t=>t.name),expected);
+      // Explicit DSH configuration takes priority over the server's ambient default.
+      process.env.DSH_BRIDGE_PROFILE="all";
+      apply({tools:{register:tool=>list.push(tool.name)},on:(event,fn)=>dispose.push(fn)},
+        {profile,autoStart:false,port:1,requestTimeoutMs:60000});
+      assert.deepEqual(list,expected);
+      process.env.DSH_BRIDGE_PROFILE=profile;
+      await main(["help"]);
+      assert.deepEqual(help.pop().split("\n")[1].split(" | ").map(k=>"browser_"+k),expected);
+      await assert.rejects(main(["call",profile==="core"?"terminal":"type","{}"]),{code:"UNKNOWN_TOOL"});
+      if(profile==="terminal")await assert.rejects(main(["read","12","--html"]),{code:"UNKNOWN_TOOL"});
+    }finally{
+      for(const fn of dispose)await fn();
+      await mcp.close();
+    }
+  }
+});
+
+test("profiles default to all 35 tools and invalid names cannot silently widen the tool list",t=>{
+  const saved=process.env.DSH_BRIDGE_PROFILE;
+  t.after(()=>{if(saved===undefined)delete process.env.DSH_BRIDGE_PROFILE;else process.env.DSH_BRIDGE_PROFILE=saved;});
+  delete process.env.DSH_BRIDGE_PROFILE;
+  const client=new BridgeClient({autoStart:false});
+  t.after(()=>client.close());
+  assert.deepEqual(client.tools,manifest.tools);
+  assert.equal(client.tools.length,35);
+  for(const profile of ["none","constructor","__proto__","term"]){
+    assert.throws(()=>new BridgeClient({profile,autoStart:false}),{code:"INVALID_PROFILE"});
+  }
+});

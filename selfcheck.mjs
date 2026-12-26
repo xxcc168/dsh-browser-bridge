@@ -8,11 +8,18 @@ import {manifest,TOOL_CONCURRENCY,validate,resolveBridgeDir} from "./lib/runtime
 import {CLI_TOOLS} from "./examples/cli.mjs";
 const registrations=[],disposals=[];
 apply({tools:{register:t=>registrations.push(t)},on:(_event,fn)=>disposals.push(fn)},
-  {autoStart:false,port:8765,requestTimeoutMs:60000,searchEngine:"bing",searchMaxResults:8});
+  {profile:"all",autoStart:false,port:8765,requestTimeoutMs:60000,searchEngine:"bing",searchMaxResults:8});
 try {
   const names=manifest.tools.map(t=>t.name).sort();
   assert.equal(new Set(names).size,names.length);
   assert.equal(names.length,35,"public tool inventory including browser_terminal");
+  // Subsets must be unambiguous and keep the recovery path available.
+  for(const selected of Object.values(manifest.profiles)){
+    assert.equal(new Set(selected).size,selected.length);
+    assert.ok(selected.every(name=>names.includes(name)));
+    for(const tool of ["browser_status","browser_session","browser_session_status","browser_request_status"])
+      assert.ok(selected.includes(tool));
+  }
   assert.deepEqual(registrations.map(t=>t.name).sort(),names);
   assert.deepEqual(CLI_TOOLS.map(t=>"browser_"+t).sort(),names);
   for(const spec of manifest.tools) {
