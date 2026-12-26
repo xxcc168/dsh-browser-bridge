@@ -193,3 +193,93 @@ test("short or ambiguous tables remain in the original shape including real null
     assert.deepEqual(await output(client,"extract",{...args,selector:"td",compact:true}),{items});
   }
 });
+
+// The delta path always performs a fresh authorized read of the same visible DOM region.
+function documentPage(text,extra={}){
+  return {title:"本机试验",url:"https://test.example/",documentId:"document",offset:0,
+    totalChars:text.length,text,truncated:false,nextOffset:null,...extra};
+}
+function parts(content){
+  const point=content.indexOf("\n");
+  assert.ok(point>0);
+  return [JSON.parse(content.slice(0,point)),content.slice(point+1)];
+}
+test("incremental read returns only verified suffixes and never changes normal read content",async t=>{
+  let page=documentPage("首行\n第二行\t就绪");
+  let checks=0,reads=0;
+  const client=fixture(t,url=>{
+    if(url.pathname==="/api/sessions"){checks++;return current;}
+    assert.equal(url.pathname,"/api/tabs/12/content");
+    assert.equal(url.searchParams.has("cursor"),false);assert.equal(url.searchParams.has("delta"),false);
+    reads++;return page;
+  });
+  const read=async extra=>client.run("browser_read",{...args,selector:"#result",...extra});
+  const normal=await read({});
+  const [header,original]=parts(normal.content);
+  assert.equal(header.change,undefined);assert.equal(header.cursor,undefined);
+  assert.equal(original,page.text);
+  const [first,all]=parts((await read({delta:true})).content);
+  assert.equal(first.change,"snapshot");assert.ok(first.cursor);assert.equal(all,original);
+  const same=await read({cursor:first.cursor});
+  const [unchanged,empty]=parts(same.content);
+  assert.equal(unchanged.change,"unchanged");assert.equal(unchanged.cursor,first.cursor);
+  assert.equal(empty,"");assert.equal(same.data.text,original);
+  page=documentPage(original+"\n新增 😀");
+  const [appended,tail]=parts((await read({cursor:first.cursor})).content);
+  assert.equal(appended.change,"appended");assert.equal(tail,"\n新增 😀");
+  assert.equal(appended.totalChars,page.text.length);assert.notEqual(appended.cursor,first.cursor);
+  page=documentPage("改动"+original+"\n新增 😀");
+  const [replaced,body]=parts((await read({cursor:appended.cursor})).content);
+  assert.equal(replaced.change,"replaced");assert.equal(body,page.text);
+  assert.equal(reads,5);assert.equal(checks,5);
+});
+
+test("incremental cursors fail closed before control and never suppress unrelated or partial documents",async t=>{
+  let page=documentPage("相同正文"),session=current,ops=0;
+  const client=fixture(t,url=>{ops++;return url.pathname==="/api/sessions"?session:page;});
+  const read=async extra=>parts((await client.run("browser_read",{...args,...extra})).content);
+  for(const cursor of ["","r1.1.bad","r1.120001."+"X".repeat(43),"r1.02."+"X".repeat(43)])
+    await assert.rejects(read({cursor}),{code:"INVALID_ARGUMENT"});
+  assert.equal(ops,0);
+  const [{cursor}]=await read({delta:true});
+  await assert.rejects(read({delta:false,cursor}),{code:"INVALID_ARGUMENT"});
+  for(const extra of [{agentId:"other"},{tabId:15},{frameId:4},{selector:"body"},{maxText:256}]){
+    const [meta,body]=await read({cursor,...extra});
+    assert.equal(meta.change,"replaced");assert.equal(body,page.text);
+  }
+  for(const change of [{sessionId:"other"},{tabGeneration:"reloaded"}]){
+    session={...current,...change};
+    assert.equal((await read({cursor}))[0].change,"replaced");
+  }
+  session=current;
+  for(const change of [{url:"https://test.example/new"},{documentId:"new"},{title:"new"}]){
+    page=documentPage("相同正文",change);
+    assert.equal((await read({cursor}))[0].change,"replaced");
+  }
+  for(const change of [{offset:1},{totalChars:100,truncated:true,nextOffset:4},{documentId:undefined}]){
+    page=documentPage("相同正文",change);
+    const [result,body]=await read({cursor});
+    assert.equal(result.change,"partial");assert.equal(result.cursor,null);assert.equal(body,page.text);
+    assert.equal(result.nextOffset,page.nextOffset);assert.equal(result.truncated,page.truncated);
+  }
+  session={...current,canRead:false,canWrite:false,reason:"CONTROL_STOPPED"};
+  const before=ops;
+  await assert.rejects(read({cursor}),{code:"CONTROL_STOPPED"});
+  assert.equal(ops,before+1);
+});
+
+test("CLI shorthand supports cross-invocation deltas and compact rows without changing raw HTML",async t=>{
+  const {main}=await import("../examples/cli.mjs"),log=[];
+  fixture(t,url=>url.pathname==="/api/sessions"?current:url.pathname.endsWith("extract")?page:documentPage("demo"));
+  t.mock.method(console,"log",s=>log.push(s));
+  const read=["read","12","--agentId=short"];
+  await main([...read,"--delta"]);
+  const [first,text]=parts(log.pop());
+  assert.equal(first.change,"snapshot");assert.equal(text,"demo");
+  await main([...read,"--cursor="+first.cursor]);
+  assert.equal(parts(log.pop())[0].change,"unchanged");
+  for(const extra of [["--cursor"],["--html","--delta"],["--html","--cursor="+first.cursor]])
+    await assert.rejects(main([...read,...extra]),{code:"INVALID_ARGUMENT"});
+  await main(["extract","12",".cell","--agentId=short","--compact"]);
+  assert.deepEqual(expandTable(JSON.parse(log.pop()).table),cells);
+});

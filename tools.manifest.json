@@ -307,6 +307,15 @@
           },
           "agentName": {
             "type": "string"
+          },
+          "delta": {
+            "type": "boolean",
+            "description": "启用增量，首次返回正文和 cursor"
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 53,
+            "description": "上次读页游标，未变省略正文，仅追加返回新增段"
           }
         },
         "required": [

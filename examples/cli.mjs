@@ -43,6 +43,14 @@ export async function main(argv=process.argv.slice(2)) {
       }
       if(cmd==="navigate")args.url=pos[1];
       if(["extract","click","type","wait","scroll","check","select","hover"].includes(cmd))args.selector=pos[1];
+      if(cmd==="read"){
+        // HTML extraction and incremental visible-text reads have different output contracts.
+        const delta=rest.includes("--delta"),cursor=flag("cursor");
+        if(rest.includes("--cursor") || (rest.includes("--html") && (delta || cursor!==undefined)))
+          throw Object.assign(Error("增量正文请用 --delta 或 --cursor=游标，不与 --html 混用"),{code:"INVALID_ARGUMENT"});
+        if(delta)args.delta=true;
+        if(cursor!==undefined)args.cursor=cursor;
+      }
       if(cmd==="read" && rest.includes("--html")) {
         const identity=client.identity(flag("agentId") || process.env.DSH_AGENT_ID,process.env.DSH_AGENT_NAME);
         const data=await client.rawRequest("GET","/api/tabs/"+args.tabId+"/content?maxHtml=300000",undefined,identity);
