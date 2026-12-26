@@ -80,7 +80,7 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.equal(record.echo,"manual_required");assert.equal(record.reviewUi,"popup");
     assert.doesNotMatch(JSON.stringify(record),/PRIVATE|7429/);
     await submit(record.approvalId,"TERMINAL_APPROVAL_REQUIRED");
-    let hasEvidence=false;
+    const evidence=new Set();
     const oneClick=async(accept=true,quickMode=false,guardMode)=>{
       await popup(async({evaluate,clickElement,send})=>{
         await until(()=>evaluate('!$("terminal-panel").hidden'),"review of displayed text");
@@ -94,12 +94,13 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
         if(guardMode)assert.match(await evaluate('$("terminal-guard").textContent'),
           guardMode==="local"?/本机画面比对/:/仅人工核对/);
         // Only the isolated, synthetic approval may be saved as test evidence.
-        if(process.env.DSH_TERMINAL_REPORT && !hasEvidence){
+        const picture=quickMode && guardMode==="local"?"quick-local.png":"prefill.png";
+        if(process.env.DSH_TERMINAL_REPORT && !evidence.has(picture)){
           const clip=await evaluate('(()=>{const r=$("terminal-panel").getBoundingClientRect();return {x:0,y:Math.max(0,Math.floor(scrollY+r.y)-6),width:418,height:Math.ceil(r.height)+12,scale:1}})()');
           const image=await send("Page.captureScreenshot",{format:"png",clip,captureBeyondViewport:true});
           mkdirSync(process.env.DSH_TERMINAL_REPORT,{recursive:true});
-          writeFileSync(join(process.env.DSH_TERMINAL_REPORT,"prefill.png"),Buffer.from(image.data,"base64"));
-          hasEvidence=true;
+          writeFileSync(join(process.env.DSH_TERMINAL_REPORT,picture),Buffer.from(image.data,"base64"));
+          evidence.add(picture);
         }
         await evaluate('$("terminal-accept").click()');
         assert.equal((await status()).approval?.state,"pending");

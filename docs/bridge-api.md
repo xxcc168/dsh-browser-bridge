@@ -1,6 +1,6 @@
 # Bridge 协议 3
 
-适用于 bridge/扩展 2.2.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
+适用于 bridge/扩展 2.2.1。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
 
 ## 请求与错误
 
@@ -127,7 +127,9 @@ GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn
 | `terminal` | `inspect/bind/status/read/prepare/prefill/send/file/download/vision` | `terminal-v1`，其他授权见[终端指南](terminal.md) |
 | `POST /api/tabs` 的 `temporary` 和 `POST /api/sessions` 的 `keep/finish` | 临时标记、交付、结束 | `handoff-v1` |
 
-`operation=prefill` 需要 `terminal-prefill-v1`、`terminal-read-v1` 和 `terminal-input-v1`。预填立即写入一行文字，返回等待人工批准的回车编号。`status` 显示同一批准编号已获同意且焦点已恢复时，才可 `send` 一次。旧的 `prepare` 仍只生成申请。遇到超时、断线或不明结果，禁止重发。
+`operation=prefill` 需要 `terminal-prefill-v1`、`terminal-read-v1`、`terminal-input-v1` 和 `terminal-screen-guard-v1`。预填立即写入一行文字。省略 `waitForApprovalMs` 时返回审批编号，人工批准且焦点恢复后，调用方复查 `status` 再 `send` 一次。旧的 `prepare` 仍只生成申请。
+
+快捷模式额外需要 `terminal-quick-v1`。仅 `prefill` 可以指定整数 `waitForApprovalMs`，取值 1000 至 55000。原请求等待并发出获准的回车，禁止另发 `send`。回执中检查 `reviewState`、`submitted` 和 `screenGuard`。拒绝或到期时可能得到 `dispatched=true`、`submitted=false`，表示已输入文字但没有派发回车。`submitted=true` 只证明浏览器派发，不能证明主机执行成功。`cleanupWarning` 只表示清理异常。超时、断线或结果未知时禁止重发，按原 `requestId` 查询请求记录。
 
 `POST /api/tabs/:id/terminal` 通过 `operation` 区分操作。所有请求串行，弹窗确认期间无需占用队列。每一步使用新的 `requestId`。状态查询仅保留元数据，重复原请求会得到 `RESULT_NOT_RETAINED`。不得自动重发、改用通用操作或调用内部图像确认接口。
 

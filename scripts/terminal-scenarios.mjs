@@ -87,7 +87,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,connecti
     assert.equal((await client.listTools()).tools.length,35);
     await verifyPrefill({origin,call,popup,workerEval,until,connection});
     if(process.argv.includes("--prefill-only"))return;
-    await verifyTerminalAdapters({base,origin,root,env,until,popup,temporary});
+    await verifyTerminalAdapters({base,origin,root,env,until,popup,temporary,workerEval});
     await checkForm({call,origin,popup,until});
     tabId=(await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true})).id;
     const terminal=(operation,params={},code)=>call("terminal",{tabId,operation,...params},code);

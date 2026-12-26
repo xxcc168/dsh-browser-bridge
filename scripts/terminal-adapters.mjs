@@ -8,7 +8,7 @@ import {apply} from "../lib/index.js";
 
 const exec=promisify(execFile);
 // Exercise the actual public API. An isolated fixture never reuses an ambient bridge URL or task.
-export async function verifyTerminalAdapters({base,origin,root,env,until,popup,temporary}){
+export async function verifyTerminalAdapters({base,origin,root,env,until,popup,temporary,workerEval}){
   for(const url of [base,origin]){
     assert.equal(new URL(url).hostname,"127.0.0.1");
     assert.ok(new URL(url).port && new URL(url).port!=="8765");
@@ -38,8 +38,9 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
     assert.equal(registry.size,35);
     for(const [name,call] of [["DSH",dsh],["CLI",cli]]){
       const status=await call("status");
-      assert.equal(status.adapterVersion,"2.2.0");assert.ok(status.negotiatedCapabilities.includes("terminal-v1"));
-      assert.ok(status.negotiatedCapabilities.includes("terminal-prefill-v1"));
+      assert.equal(status.adapterVersion,"2.2.1");assert.equal(status.versionsMatch,true);
+      for(const flag of ["terminal-v1","terminal-prefill-v1","terminal-quick-v1","terminal-screen-guard-v1"])
+        assert.ok(status.negotiatedCapabilities.includes(flag));
       const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
       try{
         const step=(operation,args={})=>call("terminal",{operation,tabId,...args});
@@ -65,8 +66,45 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
         await assert.rejects(step("prepare",{bindingId,intent:"text",text:"no grant"}),/SITE_PERMISSION_REQUIRED/);
         // Negotiated support in both the DSH host and CLI cannot replace a grant made in the popup.
         await assert.rejects(step("prefill",{bindingId,text:"no grant"}),/SITE_PERMISSION_REQUIRED/);
+        await assert.rejects(step("prefill",{bindingId,text:"no grant",waitForApprovalMs:9000}),/SITE_PERMISSION_REQUIRED/);
+        // Only the disposable same-origin terminal receives input. The DSH and CLI calls must each
+        // complete after one native approval, with no follow-up send from this harness.
+        const fixture=fn=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId}},func:${fn.toString()}}).then(([r])=>r.result)`);
+        await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput","terminalPrefill","capture","terminalVision"],"lease"));
+        await call("activate",{tabId});
+        await fixture(()=>{
+          const frame=document.querySelector("iframe").contentDocument,input=frame.querySelector("textarea");
+          window.delivered=window.entered=0;
+          input.oninput=e=>{
+            if(!e.isTrusted)return;
+            const pen=frame.querySelector("canvas").getContext("2d");
+            pen.fillStyle="white";pen.font="22px monospace";pen.fillText(input.value,24,40);input.value="";
+            window.delivered++;
+          };
+          input.onkeydown=e=>{if(e.isTrusted && e.key==="Enter"){e.preventDefault();window.entered++;}};
+          input.focus();
+        });
+        const bound=await step("bind",{frameId,documentId,topDocumentId:inspect.documentId});
+        assert.equal(bound.focused,true);
+        const text="echo LOCAL_ADAPTER",counts=()=>fixture(()=>[window.delivered,window.entered]);
+        const task=step("prefill",{bindingId:bound.bindingId,text,waitForApprovalMs:9000});
+        let clicked;
+        const review=popup(async({clickElement,evaluate})=>{
+          await until(()=>evaluate('!$("terminal-panel").hidden'),"quick adapter confirmation");
+          assert.equal(await evaluate('$("terminal-content").textContent'),text);
+          assert.match(await evaluate('$("terminal-guard").textContent'),/本机画面比对/);
+          assert.deepEqual(await counts(),[1,0]);
+          clicked=performance.now();await clickElement('$("terminal-accept")');
+        },{native:true});
+        const [result]=await Promise.all([task,review]);
+        const elapsed=Math.round(performance.now()-clicked);
+        assert.deepEqual(await counts(),[1,1]);assert.equal(result.quick,true);
+        assert.equal(result.screenGuard,"local");assert.equal(result.submitted,true);
+        assert.equal(result.automaticRetryAllowed,false);assert.equal(result.execution,"unknown");
+        assert.doesNotMatch(JSON.stringify(result),/LOCAL_ADAPTER|data:image|reviewKey|approvalId/);
+        console.log("PASS H6 · "+name+" guarded quick approval received 1 text and 1 Enter, confirmation to receipt "+elapsed+" ms");
       }finally{await call("close",{tabId});}
-      console.log("PASS G8 · "+name+" 2.2.0, inspect, bind, status, input and prefill denied, PNG bytes verified and close");
+      console.log("PASS G8 · "+name+" 2.2.1, inspect, bind, status, input and prefill denied without grants, PNG verified and close");
     }
   }finally{
     if(originalDirectory===undefined)delete process.env.DSH_BRIDGE_ARTIFACT_DIR;

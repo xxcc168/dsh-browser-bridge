@@ -1,10 +1,10 @@
 # 网页终端操作指南
 
-适用版本为 2.2.0，协议 3。`browser_terminal` 可识别 JumpServer 的 Luna 页面、同源 KoKo 子页面和常见 xterm 结构。操作前先确认只有一个获授权的测试会话。运维操作可能立即影响远端。遇到密码、验证码、广播、多会话或目标不清，请停止并交给操作者。
+适用版本为 2.2.1，协议 3。`browser_terminal` 可识别 JumpServer 的 Luna 页面、同源 KoKo 子页面和常见 xterm 结构。操作前先确认只有一个获授权的测试会话。运维操作可能立即影响远端。遇到密码、验证码、广播、多会话或目标不清，请停止并交给操作者。
 
 ## 第一次使用
 
-1. 在任务空闲时[重载扩展并更新服务与适配器](runbook.md)。`browser_status` 应报告三端 2.2.0，工具列表应有 35 项。
+1. 在任务空闲时[重载扩展并更新服务与适配器](runbook.md)。`browser_status` 应报告三端 2.2.1，工具列表应有 35 项。
 2. 由操作者自行登录，打开已授权的终端并确认资产、账号和当前工作窗口。不要向工具传递连接链接、令牌、口令或登录参数。
 3. 根据 `browser_tabs` 找到标签号。使用同一任务身份调用 `inspect`。结构检查无需授予回显权限，结果包含文档标识、候选数量、画布层数、文本行能力和焦点状态。`contentRead=false`。已识别的 JumpServer 连接地址在标签、框架和会话摘要中省略查询参数及原始标题。
 4. 核对 `terminals` 只有一个候选，`ambiguous=false`。使用顶层 `documentId` 和候选的 `frameId`、`documentId` 调用 `bind`。保留返回的 `bindingId`。绑定后用 `status` 检查焦点、遮挡、批准状态和送达编号。
@@ -21,7 +21,7 @@
 | 发起下载 | 上述读写两项及 `downloads` | 唯一可见的同源下载链接，单独批准 |
 | `download` 查询或停止观测 | `downloads` | 有效绑定和本次 `downloadId`。返回路径还需要可选浏览器权限 |
 
-工具协商标记分别为 `terminal-v1`、`terminal-read-v1`、`terminal-input-v1`、`terminal-prefill-v1` 和 `terminal-vision-v1`，另复用 `files-v1`、`downloads-v1`、`capture-v1`。能力标记表示三端支持。站点授权和单次批准分别核验。
+工具协商标记包括 `terminal-v1`、`terminal-read-v1`、`terminal-input-v1`、`terminal-prefill-v1`、`terminal-vision-v1`、`terminal-quick-v1` 和 `terminal-screen-guard-v1`，另复用 `files-v1`、`downloads-v1`、`capture-v1`。能力标记表示三端支持。站点授权和单次批准分别核验。
 
 ## 最小请求
 
@@ -58,7 +58,41 @@ MCP 与 DSH 的公开工具名为 `browser_terminal`。CLI 可使用 `node examp
 
 适用于**已核对目标、只有一个会话、广播关闭且输入行为空的命令行**。不要用于密码或验证码、交互式程序、全屏编辑器和单键可执行的菜单。预填会把文字交给终端，即使没有回车也可能改变远端状态。纯 Canvas 无法自动判断输入行是否为空。
 
-首次在扩展弹窗选择「站点权限与调试连接」和目标标签，点击「只选预填所需权限」，核对范围后保存。该按钮只勾选终端输出、终端输入、终端单行预填，其余增强权限会取消勾选。选择「仅本次控制」时，释放后会恢复此前的站点规则。选择「本站持续有效」时，保存会覆盖该站点原先的权限。旧版本已授的终端输入不会自动包含预填。
+首次在扩展弹窗选择「站点权限与调试连接」和目标标签，选择一个预设，核对生效范围并点「保存站点权限」。检查「当前生效」显示的项数和范围。快捷按钮会取消其他增强权限的勾选，点击按钮本身不会授权。选择「仅本次控制」时，释放后恢复此前的站点规则。选择「本站持续有效」时，保存会覆盖原有的站点规则。
+
+| 选择 | 已授权的能力 | 纯 Canvas 核对方式 |
+| --- | --- | --- |
+| 只选预填所需权限 · 3 项 | 终端输出、输入、单行预填 | 仅人工核对，预填流程不会截图 |
+| 预填和画面比对 · 5 项 | 另含终端局部画面和后台与整页截图 | 浏览器内比对画面，仍需人工核对整行 |
+
+其中两项图像权限也会授权各自的原有能力，请按需要选择。已同时授予这五项的站点，即使还有其他权限，也会在纯 Canvas 预填时启用本机画面比对。只有一项图像授权时走人工核对。文字回显可用时仍严格核对文本。
+
+#### 快捷模式，一次工具调用
+
+确认 `focused=true`、`unobstructed=true`，并核对命令行为空后，只发起一次请求。以下标识为本地测试占位符。
+
+```json
+{"agentId":"local-demo","tabId":101,"operation":"prefill","bindingId":"B","text":"echo DSH_OK_7429","waitForApprovalMs":45000}
+```
+
+1. 调用会立即预填一次，并等待本人的回车批准。`waitForApprovalMs` 为 1000～55000 的整数。建议使用 45000，宿主总超时需覆盖等待和处理时间。原终端绑定剩余时间不足时，应先核对目标，再重新绑定。
+2. 留在原窗口。若工具栏未自动弹出，可手动点 DSH 图标打开同一条申请。核对目标、整行、单会话、广播关闭且没有密码提示，内容完全一致才点击一次「核对无误，批准回车」。弹窗自动关闭。不要再点击终端、按键或滚动。
+3. 原请求会复核并派发一次回车，**不要另调 `send`**。批准后有效期最多 2.5 秒，扩展仅短暂等待焦点恢复。拒绝、超时、断连或失焦未恢复会停止。命令可能留在输入行，须由操作者处理。
+4. `submitted=true` 表示浏览器已派发回车。`reviewState=declined` 或 `expired` 且 `submitted=false` 表示已预填但未提交。`execution=unknown` 时远端执行情况需另行核对。原请求可以按 `requestId` 追踪，不能重放。
+
+#### 预填前一直等不到焦点
+
+当前标签已选中，仍可能没有输入焦点。**仅在未发起预填、未弹出申请且确认命令行为空时**，根据 `status` 返回值处理。
+
+| `focusState` | 操作者动作 |
+| --- | --- |
+| `window` | 将原浏览器窗口带到前台，关闭占用焦点的其他弹窗，留在该窗口 |
+| `frame` 或 `input` | 核对会话仍在线，单击原终端内空白提示符旁边，等输入框聚焦 |
+| `ready` | 核对目标、遮挡和待处理输入状态。确认无误后才可发起预填 |
+
+看到文字或批准弹窗后不要再点终端、滚动或按键。若无法确定有没有发过文字，先查询原请求并检查当前行。
+
+#### 不传等待参数，保留预填和回车分步调用
 
 1. 按前面的说明绑定并检查 `focused=true` 和 `unobstructed=true`。以同一任务身份发送一次 `operation=prefill`，只提供本次文字与会话参数。它是写操作，不得自动重试。
 2. 返回 `submitted=false`、`approvalId`、`deliveryId` 和 `expiresAt`。扩展尝试自动打开当前窗口的工具栏弹窗。`reviewUi=manual` 时请点 DSH 图标打开原申请，不要再次预填。浏览器能否自动弹出取决于 [Chrome 的 openPopup 支持情况](https://developer.chrome.com/docs/extensions/reference/api/action#method-openPopup) 和当前窗口状态。
@@ -87,7 +121,15 @@ MCP 与 DSH 的公开工具名为 `browser_terminal`。CLI 可使用 `node examp
 | 5 | 只有用户要求提交，且已核对整个输入行，才可 `prepare`、`intent=enter`、`deliveryId` | 产生新的 `approvalId`。操作者还须单独批准回车 |
 | 6 | `send` 和新的 `approvalId` | `submitted=true` 表示浏览器已派发回车。远端结果仍为 `execution=unknown`，需按授权另行核验 |
 
-申请和回显各自最长 60 秒，批准后发送窗口最多 30 秒，均受原绑定和回显的剩余期限限制。人工核对后若只需保留文字，到第 4 步停止。审批期间额外按键、输入、粘贴、指针或滚轮可能使先前批准失效。监听只作失效标记，不记录键值。纯画布上的远端刷新无法用这项检查排除，批准前务必再看当前完整输入行。如有疑问应拒绝并由操作者接手。
+分步申请和回显各自最长 60 秒，批准后发送窗口最多 30 秒，均受原绑定和回显的剩余期限限制。人工核对后若只需保留文字，到第 4 步停止。审批期间额外按键、输入、粘贴、指针或滚轮可能使先前批准失效。监听只作失效标记，不记录键值。`status` 中 `blocked=true` 时停止，`blockedReason` 可指明输入已变化。`focusState` 用 `window`、`frame`、`input` 和 `ready` 区分窗口、子页面、输入框失焦和已聚焦。
+
+## Canvas 本机画面比对
+
+`screenGuard` 为 `manual` 时仅由人核对，为 `text` 时使用文字回显，为 `local` 时使用浏览器内的画面对照。局部比对与单独调用 `vision` 是两个操作。局部比对不调用 OCR，不把画面传给桥接服务，不保存截图。审批期间只在扩展内存中保留摘要、几何信息与判断变化范围所需的校验值。
+
+能定位输入位置时，取终端内不超过 128 个 CSS 像素高的横带。无法定位时取可见终端画布内部，排除一像素边缘，沿用下方的裁剪和遮挡限制。找不到可用画面时停止。预填后等待绘制，较长命令仅有光标大小的变化时不认为回显已就绪。回车前再次对照同一区域。光标大小的差异允许短暂等待，只有恢复为完全相同的画面才可继续。
+
+这项检查无法证明命令内容或执行结果，也不能覆盖取样区外的变化和最后一次检查之后的变化。短命令尤其需要逐字查看。出现动态输出、分屏、编辑器或登录提示时拒绝并交给操作者。
 
 ## 回显与画面
 
@@ -118,6 +160,10 @@ MCP 与 DSH 的公开工具名为 `browser_terminal`。CLI 可使用 `node examp
 | `TERMINAL_AMBIGUOUS`、`TERMINAL_BROADCAST`、`TERMINAL_TARGET_CHANGED`、`STALE_DOCUMENT` | 停止。由操作者恢复单一目标，重新检查、绑定并核对 |
 | `TERMINAL_ECHO_MISMATCH`、`TERMINAL_ECHO_REQUIRED` | 回车未获批准。检查可见回显，不能确认时拒绝 |
 | `TERMINAL_INPUT_CHANGED`、`TERMINAL_OUTPUT_CHANGED`、`TERMINAL_APPROVAL_EXPIRED` | 不使用旧批准，检查当前行及目标，不自动重新申请 |
+| `TERMINAL_SCREEN_CHANGED`、`TERMINAL_REGION_OBSCURED` | 检查画面变化和遮挡。回车未获放行，勿自动清行或重发 |
+| `TERMINAL_QUICK_IN_PROGRESS` | 由原请求完成快捷批准，禁止另发回车 |
+| `TERMINAL_REVIEW_TIME_REQUIRED` | 尚未开始预填。检查总超时、等待时长和当前绑定剩余期限 |
+| `cleanupWarning=DEBUGGER_CLEANUP_FAILED` | 单独的清理告警，按派发回执和主机画面处理，禁止重发 |
 | `TERMINAL_DELIVERY_UNKNOWN`、`state=unknown`、中途断线 | 查询原 `browser_request_status`，让操作者在原终端核验，禁止补发文字和回车 |
 | `TERMINAL_BINDING_EXPIRED` | 授权、租约、文档或扩展可能已变化，核验此前动作后从结构检查重新开始 |
 
