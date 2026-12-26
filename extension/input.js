@@ -4,6 +4,7 @@ for(const action of ["click","type","key","hover","drag"])
   enhancedActions.set(action,{group:"input",read:false,match:cmd=>(cmd.mode!==undefined && cmd.mode!=="dom") || cmd.editor || cmd.root ||
     cmd.ref || cmd.role!==undefined || cmd.name!==undefined || cmd.basisId || cmd.action==="drag",run:trustedInput});
 async function trustedInput(ctx) {
+  if(viewportWarnings.has(ctx.id) || viewportClosing.has(ctx.id))throw new Error("VIEWPORT_UNCONFIRMED: 请先恢复并核对视口");
   if((ctx.cmd.ref && (ctx.cmd.name!==undefined || ctx.cmd.role!==undefined || ctx.cmd.root)) ||
      (ctx.cmd.basisId && ctx.cmd.root) || (ctx.cmd.mode!==undefined && ctx.cmd.mode!=="trusted"))
     throw new Error("AMBIGUOUS_LOCATOR: 只能选择一种定位方式");

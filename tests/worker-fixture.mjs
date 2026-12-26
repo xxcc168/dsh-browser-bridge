@@ -14,7 +14,7 @@ export async function worker(){
     scripting:{executeScript:async()=>[{frameId:0,documentId:"document-A",result:{url:tab.url}}]},
     action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{},setTitle:async()=>{}},
     alarms:{create(){},onAlarm:on("alarm")},debugger:{onDetach:on("detach"),onEvent:on("debug"),attach:async()=>{},detach:async()=>{},sendCommand:async()=>({})}};
-  const ctx=vm.createContext({chrome,WebSocket:Socket,crypto:webcrypto,console,URL,setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),clearTimeout,setInterval:()=>0,clearInterval(){},TextEncoder,TextDecoder,structuredClone});
+  const ctx=vm.createContext({chrome,WebSocket:Socket,crypto:webcrypto,console,URL,atob,btoa,setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),clearTimeout,setInterval:()=>0,clearInterval(){},TextEncoder,TextDecoder,structuredClone});
   ctx.importScripts=(...names)=>names.forEach(f=>vm.runInContext(readFileSync(new URL("../extension/"+f,import.meta.url),"utf8"),ctx,{filename:f}));
   ctx.importScripts("background.js");await new Promise(r=>setImmediate(r));
   const popup=(msg,source="popup.html")=>new Promise(resolve=>{

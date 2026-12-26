@@ -31,3 +31,10 @@
 - `browser_click`、`browser_hover`、`browser_type` 和 `browser_key` 可选 `mode=trusted`。优先使用唯一 CSS、`ref`，或 `root` 下的 `role` 与 `name`。选择一种定位方式，视需要传 `documentId` 和 `expectedUrl`。滚动后重测并检查遮挡、禁用、焦点和控制条。快照坐标用 `basisId` 和视口 CSS 像素 `x/y`，滚动或缩放后须刷新。`browser_wait` 用 `strict=true` 检查唯一、可见、启用且位置稳定的 CSS 目标，不滚动。增强能力仅覆盖顶层文档，不提供任意调试指令或浏览器、系统级快捷键。
 - 普通输入验证最终值。`browser_type` 指定 `editor=ace`、`monaco` 或 `auto` 和唯一编辑器根节点时直接调用页面已有模型 API 替换全文，回读同一模型后给出 `verification=editor_model`。缺少接口、多个实例、只读或回读不符会停止。旧式隐藏缓冲区只给 `verified=false`。仓库测试使用本地接口夹具，真实编辑器的版本、撤销栈、业务回调仍需专项验收。
 - `browser_drag` 提供起点和 `dx/dy`、`toSelector` 或基准内的 `toX/toY`。移动按最多 24 步发送，真实浏览器可能合并移动事件。可用 `verifySelector`、`verifyAttribute` 和 `expectedValue` 校验终点。没有终点判据时不报已验证。中断后只尝试释放，释放不明需人工检查，不能自动重拖。
+
+## D　截图与视口（1.11.0）
+
+- 默认 `browser_screenshot` 仍使用前台可见区。显式 `mode=background`、`full`、`clip` 要求「后台与整页截图」授权，失败不激活标签。裁剪传页面 CSS 像素 `x/y/width/height`。整页过大时用 `tileHeight` 和 `offset` 逐段抓取，按 `nextOffset` 续读。多段对应不同时间点，需核对固定元素、懒加载和动态内容。跨域嵌入内容若出现在截图内也会成为图片像素。
+- 默认上限 1200 万像素，可调至 1600 万。每次 PNG 最多 12 MiB。后台合成使用临时最小帧保持渲染，完成、超时、停止后取消，不记录帧流。单图按 512 KiB 的 Base64 字符串分块传输，逐条验请求、套接字、租约、标签、传输编号、顺序、大小和最终 SHA-256。HTTP/WS 原有 4 MiB WebSocket 单消息上限保持不变。请求回查只保留元数据。
+- MCP 交付图片块，DSH 和 CLI 保存本地 PNG。增强截图额外返回 `basis`。按图中像素定位时传 `basisId=basis.id` 和图内坐标，插件换算滚动量及图像比例。目标须位于当前视口内，页面变化后重新获取。
+- 勾选「临时视口」后，`browser_viewport` 支持 `measure`、`set` 和 `reset`。例如设置 `width=390`、`height=844`、`dpr=2`。不模拟触控、移动设备或传感器。覆盖保留至显式恢复、任务释放、导航或异常清理。多次调整保留最初实测值。允许截图时，必要时用一次非聚焦截图促使后台重绘并丢弃像素。恢复无法证实时，`site.viewport.recoveryRequired` 为真，暂停坐标操作。先恢复调试，再执行 `reset` 并核对 `verified`。操作系统最小化、多屏和实际桌面遮挡效果需要对应环境另验。

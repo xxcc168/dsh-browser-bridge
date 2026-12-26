@@ -4,6 +4,7 @@ const http = require("node:http");
 const {randomUUID,createHash} = require("node:crypto");
 const {WebSocketServer} = require("ws");
 const {ControlManager}=require("./control-manager.cjs");
+const {acceptImagePart,finishImage}=require("./image-transfer.cjs");
 const {WriteQueue}=require("./write-queue.cjs");
 const {capabilities,requirements}=require("./features.cjs");
 const {controlPolicy}=require("../tools.manifest.json");
@@ -19,7 +20,7 @@ const pending=new Map(), records=new Map(), controlRequests=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport"]);
 const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events","snapshot"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
@@ -76,10 +77,19 @@ wss.on("connection",sock=>{
       controls.blocked.delete(msg.tabId);
     } else if(sock===extSocket && msg.type==="tabClosed") {
       controls.closeTab(msg.tabId);
+    } else if(msg.type==="imagePart" && sock===extSocket) {
+      const request=pending.get(msg.id);
+      if(!request || request.socket!==sock)return;
+      try{acceptImagePart(request,msg);}catch(err){request.finish(err);}
     } else if(msg.type==="response") {
       const request=pending.get(msg.id);
       if(!request || request.socket!==sock) return;
-      if(msg.ok) request.finish(null,msg.data);
+      if(msg.ok) {
+        try {
+          const data=request.action==="screenshot" && (request.image || msg.data?.transferId)?finishImage(request,msg.data):msg.data;
+          request.finish(null,data);
+        }catch(error){request.finish(error);}
+      }
       else {
         const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
@@ -163,13 +173,14 @@ async function sendCommand(action,params,ctx) {
       pending.delete(id);clearTimeout(timer);ctx.signal.removeEventListener("abort",abort);
       err?reject(err):resolve(data);
     };
-    pending.set(id,{socket:sock,finish,action});
+    const transferId=action==="screenshot" && extInfo?.capabilities?.includes("capture-v1")?randomUUID():undefined;
+    pending.set(id,{socket:sock,finish,action,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
     timer=setTimeout(()=>finish(error("COMMAND_TIMEOUT","已发送命令的结果未知",504,false)),Math.max(1,timeout));
     ctx.signal.addEventListener("abort",abort,{once:true});
     if(ctx.signal.aborted) return abort();
     try {
       ctx.dispatched=true;if(ctx.record){ctx.record.state="dispatched";ctx.record.dispatchedAt ??= Date.now();ctx.record.updatedAt=Date.now();}
-      sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,
+      sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,transferId,
         leaseId:ctx.lease?.id,owner:ctx.owner,
         command:{...params,action,...(action==="open"?{provisionalId:ctx.openLeaseId ||= randomUUID(),agentName:ctx.ownerName,
           leaseExpiresAt:Date.now()+controls.leaseMs}:{})}}),err=>{if(err)finish(disconnected());});
@@ -418,7 +429,7 @@ const server=http.createServer(async(req,res)=>{
         tabId=Number(m[1]);
         action=!m[2]&&req.method==="DELETE"?"close":({content:"readPage"})[m[2]] || m[2];
         const getActions=["readPage","extract","screenshot","frames","dialog"];
-        if(action!=="close" && req.method!==(getActions.includes(action)?"GET":"POST")) action=null;
+        if(action!=="close" && !(action==="screenshot" && req.method==="POST") && req.method!==(getActions.includes(action)?"GET":"POST")) action=null;
       }
     }
     if(!ACTIONS.has(action)) throw error("NOT_FOUND","未知接口",404);
@@ -431,6 +442,8 @@ const server=http.createServer(async(req,res)=>{
       (params.promptText!==undefined && (typeof params.promptText!=="string" || params.promptText.length>2000))))
       throw error("INVALID_ARGUMENT","dialogId、accept 必填；promptText 最多 2000 字符");
     requireCapabilities(action,params);
+    if(action==="screenshot" && req.method==="POST" && !["background","clip","full"].includes(params.mode))
+      throw error("INVALID_CAPTURE_MODE","POST 截图需明确指定增强模式");
     for(const key of ["frameId","offset","limit","max","maxText","maxHtml","timeout","index","windowId"])
       if(params[key]!==undefined) params[key]=bounded(params[key],undefined,0,key==="windowId"||key==="frameId"?2147483647:10000000);
     const deadline=bounded(req.headers["x-dsh-deadline"],Date.now()+60000,1,Number.MAX_SAFE_INTEGER);
@@ -446,8 +459,8 @@ const server=http.createServer(async(req,res)=>{
     let record=records.get(requestId);
     if(record) {
       if(record.signature!==signature) throw error("REQUEST_ID_CONFLICT","同一请求 id 对应不同操作",409);
-      if(record.transient)throw error("RESULT_NOT_RETAINED","请按游标重新读取，原操作不得重放",409);
       await record.promise;
+      if(record.transient)throw error("RESULT_NOT_RETAINED","仅保留元数据，原操作不得重放",409);
     } else {
       if(records.size>=1000) {
         const terminal=[...records].find(([,v])=>!["queued","dispatched"].includes(v.state));
@@ -488,8 +501,9 @@ const server=http.createServer(async(req,res)=>{
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
     res.setHeader("X-DSH-Request-Id",requestId);
     // A journal is available only through an active same-document lease in the worker.
-    if(["events","snapshot"].includes(action) && !record.error) {
-      record.transient=true;record.result={retained:false,cursor:data.cursor};
+    if(["events","snapshot","screenshot"].includes(action) && !record.error) {
+      record.transient=true;record.result={retained:false,cursor:data.cursor,
+        ...(action==="screenshot"?{tabId,imageAvailable:false,width:data.width,height:data.height,bytes:data.bytes,parts:data.parts}:{} )};
     }
     sendJson(res,record.httpStatus || 200,data);
   } catch(err) {sendJson(res,err.statusCode || 500,{error:err.message,code:err.code || "BRIDGE_ERROR",

@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -95,7 +95,9 @@ async function handleMessage(sock, raw) {
   await controlReady;
   const now = Date.now();
   for (const [id, entry] of results) if (entry.done && now - entry.at > 300000) results.delete(id);
-  const signature = JSON.stringify(msg.command);
+  // A restarted peer must not obtain a previous owner's cached response under a reused command id.
+  const signature = JSON.stringify([msg.instanceId,msg.owner,msg.leaseId,msg.command]);
+  const captureEpoch=msg.command.action==="screenshot"?tabGeneration(msg.command.tabId):undefined;
   let entry = results.get(msg.id);
   if (entry && entry.signature !== signature) {
     send(sock, {type:"response",id:msg.id,ok:false,error:"REQUEST_ID_CONFLICT"});
@@ -127,7 +129,12 @@ async function handleMessage(sock, raw) {
   }
   const response = await entry.promise;
   // Keep the replay fence, never a second copy of a transient event stream.
-  if(["events","snapshot"].includes(msg.command.action))entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 请按原观测游标读取"});
+  if(["events","snapshot","screenshot"].includes(msg.command.action))
+    entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 仅保留请求状态，不缓存临时数据"});
+  if(msg.command.action==="screenshot" && response.ok) {
+    try{return await sendImage(sock,msg,response.data,captureEpoch);}
+    catch(error){return send(sock,{type:"response",id:msg.id,ok:false,error:error.message});}
+  }
   // A response belongs to the socket that received its request, never a replacement socket.
   send(sock, {type:"response",id:msg.id,...response});
 }

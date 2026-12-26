@@ -50,7 +50,7 @@ async function connectDebugger(url) {
 try {
   const port=await availablePort(),base="http://127.0.0.1:"+port;
   bridge=spawn(process.execPath,[join(root,"bridge","bridge.js")],{cwd:root,windowsHide:true,
-    env:{...process.env,DSH_BRIDGE_PORT:String(port),DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_TIMEOUT:"12000"},stdio:"ignore"});
+    env:{...process.env,DSH_BRIDGE_PORT:String(port),DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_TIMEOUT:"30000"},stdio:"ignore"});
   await until(async()=>{try{return (await fetch(base+"/api/status")).ok;}catch{return false;}},"isolated bridge");
   cpSync(join(root,"extension"),extensionPath,{recursive:true});
   // Load the production manifest unchanged so unsupported permissions cannot be hidden by the test.
@@ -123,7 +123,7 @@ try {
   }
   const api=async(path,body)=>{
     const response=await fetch(base+path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-DSH-Owner":owner},
-      body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+      body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(35000)});
     return {status:response.status,data:await response.json()};
   };
   // The task starts on an existing tab in A. Focus B as the user, without involving a real profile.

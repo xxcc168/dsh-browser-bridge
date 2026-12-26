@@ -34,7 +34,8 @@ for(const tool of manifest.tools) {
       // provide a stable host metadata id, explicit agentId, or DSH_AGENT_ID.
       const result=await client.run(tool.name,args,{signal:extra.signal,
         agentId:extra._meta?.["dsh/agentId"],agentName:extra._meta?.["dsh/agentName"]});
-      if(result.image) return {content:[{type:"image",...result.image}]};
+      // Keep the image as an MCP image block. Enhanced screenshots also carry the small coordinate basis.
+      if(result.image) return {content:[{type:"image",...result.image},...(result.data?.basis?[{type:"text",text:result.content}]:[])]};
       return {content:[{type:"text",text:result.content}]};
     } catch(err) {return {isError:true,content:[{type:"text",text:errorText(err)}]};}
   });

@@ -32,7 +32,7 @@ function siteSnapshot(tab) {
       info.debug!==false && debug.blocked?"DEBUGGER_STOPPED":null;
     features[group]={supported:true,allowed,available:!reason,reason};
   }
-  return {origin,mode:rule.mode,scope:rule.scope,allow:rule.allow,features,debugger:debug};
+  return {origin,mode:rule.mode,scope:rule.scope,allow:rule.allow,features,debugger:debug,viewport:viewportStatus(tab.id)};
 }
 function protectTabInfo(tab) {
   return ruleFor(tab.id,tab.url).mode==="deny"?{id:tab.id,windowId:tab.windowId,restricted:true,url:"",title:""}:null;

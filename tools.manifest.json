@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -869,8 +869,8 @@
     },
     {
       "name": "browser_screenshot",
-      "title": "截取可见窗口",
-      "description": "截取可见窗口；会激活标签页；MCP 返回图片",
+      "title": "页面截图",
+      "description": "默认前台可见截图会激活标签。后台、整页、裁剪需本站授权，绝不回退到前台。MCP 返回 PNG 图片，增强模式另附坐标基准。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -901,6 +901,74 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "foreground",
+              "background",
+              "full",
+              "clip"
+            ],
+            "description": "默认 foreground；background 当前视口，full 全页或分区，clip 指定区域"
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "clip 页面坐标 X"
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "clip 页面坐标 Y"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "clip 宽度 CSS px"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "clip 高度 CSS px"
+          },
+          "tileHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "full 按此 CSS 高度分区"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "full 分区起点 CSS 像素"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12582912,
+            "description": "PNG 文件字节上限"
+          },
+          "maxPixels": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16000000,
+            "description": "输出像素上限"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
           }
         },
         "required": [
@@ -2183,6 +2251,84 @@
         "additionalProperties": false
       },
       "action": "drag",
+      "concurrencySafe": false,
+      "sideEffects": "write",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_viewport",
+      "title": "临时设置或恢复视口",
+      "description": "测量、设置或清除当前租约的视口覆盖。必须核对 verified 与实测尺寸。后台页可能需要同时授权截图以刷新合成。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "measure",
+              "set",
+              "reset"
+            ],
+            "description": "测量、设置、恢复"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 4096,
+            "description": "CSS 宽度"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 4096,
+            "description": "CSS 高度"
+          },
+          "dpr": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 3,
+            "description": "设备像素比，默认当前值"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "viewport",
       "concurrencySafe": false,
       "sideEffects": "write",
       "timeoutMs": 60000

@@ -58,7 +58,11 @@ export async function main(argv=process.argv.slice(2)) {
       if(flag("agentName"))args.agentName=flag("agentName");
     }
     const result=await client.run(name,args);
-    console.log(result.image?"已保存: "+saveImage(result.image,cmd==="shot"?rest[1]:undefined):result.content);
+    // Preserve the legacy shot message and return a reusable coordinate basis for enhanced captures.
+    if(result.image) {
+      const imagePath=saveImage(result.image,cmd==="shot"?rest[1]:undefined);
+      console.log(result.data?.basis?JSON.stringify({...result.data,imagePath}):"已保存: "+imagePath);
+    }else console.log(result.content);
   } finally {client.close();}
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
