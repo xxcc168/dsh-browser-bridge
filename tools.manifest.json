@@ -2527,6 +2527,56 @@
       "concurrencySafe": false,
       "sideEffects": "write",
       "timeoutMs": 60000
+    },
+    {
+      "name": "browser_terminal",
+      "title": "网页终端",
+      "description": "只读识别 JumpServer 工作台、Luna、KoKo 及 xterm 组件。仅返回结构和焦点，不返回终端内容或连接地址。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "目标标签页"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "inspect"
+            ],
+            "description": "终端操作"
+          },
+          "sessionId": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "当前任务的控制会话"
+          },
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "用于查询原请求状态，结果未知时不重发"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定且独立的任务身份"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名"
+          }
+        },
+        "required": [
+          "tabId",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "terminal",
+      "concurrencySafe": false,
+      "sideEffects": "write",
+      "timeoutMs": 60000
     }
   ]
 }

@@ -37,11 +37,21 @@ function tabGeneration(tabId) {
   if(!tabGenerations.has(tabId))tabGenerations.set(tabId,crypto.randomUUID());
   return tabGenerations.get(tabId);
 }
+// Only the worker needs identifiers embedded in connection links. Publish the route, never login arguments.
+function publicTabLocation(tab){
+  const url=tab?.url || "",title=tab?.title || "";
+  try{
+    const p=new URL(url);
+    const route=/^(.*?\/(?:luna|koko\/connect|lion\/connect))(?:\/|$)/i.exec(p.pathname);
+    if(route)return {url:p.origin+route[1]+"/",title:"JumpServer",redacted:true};
+  }catch{/* Ordinary non-web locations keep their existing display metadata. */}
+  return {url,title};
+}
 function sessionSnapshot(tab,owner) {
   const l=tabControls.get(tab.id);
   const guarded=typeof protectTabInfo==="function"?protectTabInfo(tab):null;
   const site=guarded?{mode:"deny"}:typeof siteSnapshot==="function"?siteSnapshot(tab):undefined;
-  return {site,page:typeof pageDisposition==="function"?pageDisposition(tab.id,owner):undefined,boundWindowId:taskWindows.get(owner) ?? null,tab:guarded || {id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
+  return {site,page:typeof pageDisposition==="function"?pageDisposition(tab.id,owner):undefined,boundWindowId:taskWindows.get(owner) ?? null,tab:guarded || {id:tab.id,windowId:tab.windowId,...publicTabLocation(tab),status:tab.status || "",generation:tabGeneration(tab.id)},
     control:l?{id:l.id,owner:l.owner,agentName:l.agentName,state:l.state,expiresAt:l.expiresAt}:null,
     blocked:!!blockedOwners.get(tab.id)?.has(owner),
     running:[...runningControls.values()].filter(r=>r.tabId===tab.id).length,

@@ -78,6 +78,11 @@ try {
   assert.ok(retention.idleExpiresAt-Date.now()>295000);
   console.log("START real five-minute idle retention; no accelerated clock");
 
+  // Ordinary forms cannot be misidentified as a terminal or trigger an enhanced permission request.
+  await scenario("terminal inspection on a local non-terminal",async()=>{
+    const data=await invoke("browser_terminal",{tabId,operation:"inspect"});
+    assert.equal(data.kind,"web");assert.deepEqual(data.terminals,[]);assert.equal(data.contentRead,false);
+  });
   await scenario("type, key, click, read and extraction",async()=>{
     const typed=await invoke("browser_type",{tabId,selector:"placeholder=在这里输入文字",text:"桥接 real test <>&"});
     assert.equal(typed.typed,true);assert.equal(typed.verified,true);

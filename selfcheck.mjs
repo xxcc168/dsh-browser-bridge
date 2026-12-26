@@ -12,7 +12,7 @@ apply({tools:{register:t=>registrations.push(t)},on:(_event,fn)=>disposals.push(
 try {
   const names=manifest.tools.map(t=>t.name).sort();
   assert.equal(new Set(names).size,names.length);
-  assert.equal(names.length,34,"2.0.0 public tool inventory");
+  assert.equal(names.length,35,"public tool inventory including browser_terminal");
   assert.deepEqual(registrations.map(t=>t.name).sort(),names);
   assert.deepEqual(CLI_TOOLS.map(t=>"browser_"+t).sort(),names);
   for(const spec of manifest.tools) {
@@ -57,11 +57,11 @@ try {
   assert.ok(scripts.includes("site-policy.js") && scripts.includes("handoff.js"));
   for(const file of scripts)assert.ok(existsSync(new URL("./extension/"+file,import.meta.url)),"Missing script "+file);
   const features=require("./features.cjs");
-  for(const action of ["observe","events","snapshot","drag","viewport","file","download","finish"]) {
+  for(const action of ["observe","events","snapshot","drag","viewport","file","download","finish","terminal"]) {
     const flags=features.requirements(action);
     assert.ok(flags.length>0 && flags.every(flag=>features.capabilities.includes(flag)),"Missing capability for "+action);
   }
-  for(const name of ["observe","drag","viewport","file","download","session","screenshot"])
+  for(const name of ["observe","drag","viewport","file","download","session","screenshot","terminal"])
     assert.equal(TOOL_CONCURRENCY["browser_"+name],false);
   for(const path of [extension.background.service_worker,extension.action.default_popup,...Object.values(extension.icons)]) {
     assert.ok(existsSync(new URL("./extension/"+path,import.meta.url)),"Missing extension resource: "+path);

@@ -16,7 +16,7 @@ import {verifyEnhancements} from "./enhanced-scenarios.mjs";
 import {privatePipe,withPopup,verifySitePolicy} from "./extension-fixture.mjs";
 
 const root=fileURLToPath(new URL("..",import.meta.url));
-const browserPath=process.argv.slice(2).find(arg=>arg!=="--live-release") || process.env.DSH_BROWSER_BINARY || [
+const browserPath=process.argv.slice(2).find(arg=>!arg.startsWith("--")) || process.env.DSH_BROWSER_BINARY || [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
 ].find(existsSync);
@@ -49,7 +49,7 @@ async function connectDebugger(url) {
     requests.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
   })};
 }
-try {
+acceptance: try {
   const port=await availablePort(),base="http://127.0.0.1:"+port;
   bridge=spawn(process.execPath,[join(root,"bridge","bridge.js")],{cwd:root,windowsHide:true,
     env:{...process.env,DSH_BRIDGE_PORT:String(port),DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_TIMEOUT:"30000"},stdio:"ignore"});
@@ -103,6 +103,13 @@ try {
     return result.result.value;
   };
   await until(()=>workerEval("typeof chrome !== 'undefined' && chrome.runtime?.getManifest().name === 'DSH Browser Bridge'"),"extension runtime initialized");
+  // The terminal suite runs with no native observer or debugger pre-attached, in its own local profile.
+  if(process.argv.includes("--terminal-only")){
+    const {verifyTerminals}=await import("./terminal-scenarios.mjs");
+    const popup=fn=>withPopup({connection,worker,until},fn);
+    await verifyTerminals({base,root,popup,workerEval,until,delay,connection,temporary});
+    break acceptance;
+  }
   // Exercise the real popup's trusted click before any native-dialog fixture or direct storage change.
   const {targetId:popupTarget}=await connection.send("Target.createTarget",{url:worker.url.replace(/background\.js$/,"popup.html")});
   const {sessionId:popupSession}=await connection.send("Target.attachToTarget",{targetId:popupTarget,flatten:true});

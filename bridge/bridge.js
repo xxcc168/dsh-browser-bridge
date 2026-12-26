@@ -24,7 +24,7 @@ const boundWindows=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport","file","download","finish"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport","file","download","finish","terminal"]);
 const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events","snapshot"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
@@ -583,7 +583,7 @@ const server=http.createServer(async(req,res)=>{
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
     res.setHeader("X-DSH-Request-Id",requestId);
     // A journal is available only through an active same-document lease in the worker.
-    if(["events","snapshot","screenshot","download"].includes(action) && !record.error) {
+    if(["events","snapshot","screenshot","download","terminal"].includes(action) && !record.error) {
       record.transient=true;record.result={retained:false,cursor:data.cursor,
         ...(action==="screenshot"?{tabId,imageAvailable:false,width:data.width,height:data.height,bytes:data.bytes,parts:data.parts}:{} )};
     }

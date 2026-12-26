@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -56,7 +56,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void Promise.all([controlReady,siteReady,debugReady,viewportReady]).then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1",...[...featureGroups.values()].map(group=>group.capability)],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1","terminal-v1",...[...featureGroups.values()].map(group=>group.capability)],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);
@@ -134,7 +134,7 @@ async function handleMessage(sock, raw) {
   }
   const response = await entry.promise;
   // Keep the replay fence, never a second copy of a transient event stream.
-  if(["events","snapshot","screenshot","download"].includes(msg.command.action))
+  if(["events","snapshot","screenshot","download","terminal"].includes(msg.command.action))
     entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 仅保留请求状态，不缓存临时数据"});
   if(msg.command.action==="screenshot" && response.ok) {
     try{return await sendImage(sock,msg,response.data,captureEpoch);}
@@ -148,7 +148,7 @@ function tabInfo(t) {
   // Tab inventory exposes only blocker metadata, not potentially sensitive dialog text.
   const restricted=protectTabInfo(t);if(restricted)return restricted;
   const state=nativeDialogSnapshot(t.id);
-  return {id:t.id,windowId:t.windowId,index:t.index,title:t.title || "",url:t.url || "",
+  return {id:t.id,windowId:t.windowId,index:t.index,...publicTabLocation(t),
     active:!!t.active,pinned:!!t.pinned,status:t.status || "",dialog:{observation:state.observation,known:state.known,blocked:state.blocked,
       active:state.active?{type:state.active.type,blank:state.active.blank}:null}};
 }
@@ -235,6 +235,7 @@ async function runCommand(cmd,marked=false) {
   const enhanced=enhancedActions.get(cmd.action);
   const feature=enhanced?.match && !enhanced.match(cmd)?null:enhanced;
   trackSite(tab);
+  if(cmd.action==="terminal")return runTerminal(cmd,tab);
   checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
   if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
   if(cmd.action==="screenshot"){
@@ -280,7 +281,7 @@ async function runCommand(cmd,marked=false) {
     assertNativeDialogClear(tabId);
     const found = await chrome.scripting.executeScript({target:{tabId,allFrames:true},func:()=>({url:location.href,title:document.title})});
     return {frames:found.map(r=>protectTabInfo({id:tabId,url:r.result?.url})?{frameId:r.frameId,restricted:true}:
-      {frameId:r.frameId,documentId:r.documentId,...r.result})};
+      {frameId:r.frameId,documentId:r.documentId,...publicTabLocation(r.result)})};
   }
   if (cmd.action === "screenshot")return captureForeground(tab,cmd);
   assertNativeDialogClear(tabId);
