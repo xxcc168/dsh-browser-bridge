@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
+import {writeFileSync,mkdirSync,existsSync,readFileSync} from "node:fs";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {join} from "node:path";
@@ -15,7 +16,7 @@ const inner=`<!doctype html><meta charset="utf-8"><title>PRIVATE_CHILD</title>
 <style>body{margin:8px;font:16px system-ui}.xterm{position:relative}.xterm-screen{width:560px;height:170px;background:#102835}
 canvas{position:absolute;top:0;left:0}.xterm-helper-textarea{opacity:0;position:absolute;width:1px;height:1px;pointer-events:none}</style>
 <div class="xterm"><div class="xterm-screen"><canvas width="560" height="170"></canvas><canvas width="560" height="170"></canvas></div>
-<div class="xterm-viewport"></div><textarea class="xterm-helper-textarea" aria-label="Terminal input"></textarea></div>`;
+<div class="xterm-viewport"></div><textarea class="xterm-helper-textarea" aria-label="Terminal input"></textarea></div><input type="file" id="local-file"><a download="receipt.txt" href="/receipt?token=PRIVATE_TOKEN">下载本地样本</a>`;
 // A same-origin ordinary form is permitted under site policy. A different origin is not.
 const forms=`<!doctype html><style>iframe{margin:48px;border:4px solid #abc;width:500px;height:180px}</style>
 <iframe src="/child"></iframe><iframe id="foreign"></iframe>
@@ -57,6 +58,10 @@ async function checkForm({call,origin,popup,until}){
 }
 export async function verifyTerminals({base,root,popup,workerEval,until,delay,connection,temporary}){
   const server=createServer((req,res)=>{
+    if(req.url.startsWith("/receipt?")){
+      res.writeHead(200,{"Content-Disposition":"attachment; filename=receipt.txt","Content-Type":"text/plain"});
+      return res.end("local receipt");
+    }
     res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});
     res.end(req.url==="/forms"?forms:req.url==="/child"?child:req.url.startsWith("/luna/")?parent:req.url.startsWith("/koko/connect/")?inner:"");
   });
@@ -155,7 +160,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await call("read",{tabId,frameId:gate.frameId},"TERMINAL_READ_REQUIRED");
     await call("extract",{tabId,frameId:gate.frameId,selector:".xterm-rows"},"TERMINAL_READ_REQUIRED");
     console.log("PASS G4 · read-only consent, canvas unknown, de-identified text, new output cursor, secret prompt");
-    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput"]));
+    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput","files","downloads"]));
     // Only a simulated terminal in a disposable profile. Count trusted events, never run text.
     const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
     await fixture(()=>{
@@ -236,6 +241,65 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await call("eval",{tabId,expression:"1"},"TERMINAL_REVIEW_REQUIRED");
     assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[2,2]);
     console.log("PASS G5 · lost focus consumes grant, generic key and script cannot bypass approval");
+    // Keys and wheels each have a distinct user-approved request. Enter is never a general shortcut.
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument;
+      audit.wheels=[];doc.addEventListener("wheel",e=>{if(e.isTrusted)audit.wheels.push(e.deltaY);});
+      doc.addEventListener("keydown",e=>{if(e.isTrusted && e.ctrlKey && e.key==="c")audit.interrupted=true;});
+    });
+    for(const key of ["Enter","Ctrl+V","F5","Ctrl+Alt+Delete"])
+      await prepare("key",{key},"KEY_UNSUPPORTED");
+    const shortcut=await prepare("key",{key:"Ctrl+C"});
+    await approve("key");await send(shortcut);
+    assert.equal(await fixture(()=>audit.interrupted),true);
+    await assert.rejects(prepare("wheel",{dy:9000}),/1200/);
+    await prepare("wheel",{dy:0},"INVALID_ARGUMENT");
+    const scroll=await prepare("wheel",{dy:80});
+    await approve("wheel");await send(scroll);
+    await until(()=>fixture(()=>audit.wheels.length===1),"one physical wheel event");
+    assert.deepEqual(await fixture(()=>[audit.keys.length,audit.enter,Math.round(audit.wheels[0])]),[3,2,80]);
+    console.log("PASS G6 · approved interrupt shortcut and precisely one terminal wheel, forbidden keys rejected");
+    // Exercise the real extension file picker with a disposable file, separately from destination receipt.
+    const localFile=join(temporary,"sample.txt");
+    writeFileSync(localFile,"DSH sample file");
+    const file=(phase,params={},code)=>terminal("file",{bindingId,phase,...params},code);
+    const selected=await file("request",{expectedNames:["sample.txt"]}),pick={fileId:selected.fileId};
+    await file("apply",pick,"FILE_CONFIRMATION_REQUIRED");
+    await popup(async({send:cdp,selectTab,evaluate,clickElement})=>{
+      await selectTab(tabId);
+      await until(()=>evaluate('!$("file-panel").hidden'),"file popup");
+      assert.match(await evaluate('$("file-target").textContent'),/终端/);
+      const {root}=await cdp("DOM.getDocument",{depth:0});
+      const {nodeId}=await cdp("DOM.querySelector",{nodeId:root.nodeId,selector:"#selected-files"});
+      await cdp("DOM.setFileInputFiles",{nodeId,files:[localFile]});
+      await clickElement('$("confirm-files")');await clickElement('$("approve-files")');
+      await until(()=>evaluate('$("file-feedback").textContent.includes("已确认")'),"approved terminal file");
+    });
+    await focus();
+    const placed=await file("apply",pick);
+    assert.ok(placed.selected && placed.uploaded==="unknown" && placed.remote==="unknown");
+    assert.equal(await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("#local-file").files[0].text()),"DSH sample file");
+    await file("apply",pick,"FILE_ALREADY_USED");
+    assert.equal((await file("clear",pick)).count,0);
+    console.log("PASS G6 · same-document file consent, content match, no duplicate placement or claim of upload");
+    const dir=join(temporary,"terminal-download");mkdirSync(dir);
+    await connection.send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:dir,eventsEnabled:true});
+    const approvedDownload=await prepare("download");
+    await approve("download");
+    const savedFile=await send(approvedDownload),downloadId=savedFile.downloadId;
+    assert.ok(downloadId);await send(approvedDownload,"TERMINAL_APPROVAL_EXPIRED");
+    const download=phase=>terminal("download",{bindingId,phase,downloadId});
+    const expectedFile=join(dir,"receipt.txt");
+    const page=await until(async()=>{
+      const s=await download("status");
+      return s.pageState==="completed" && existsSync(expectedFile) && (!process.env.DSH_TEST_DOWNLOAD_RECORDS||s.diskVerified) && s;
+    },"bound child download",7000);
+    assert.doesNotMatch(JSON.stringify(page),/PRIVATE_TOKEN/);
+    if(process.env.DSH_TEST_DOWNLOAD_RECORDS)assert.equal(page.path,expectedFile);
+    else assert.equal(page.path,undefined);
+    assert.equal(readFileSync(expectedFile,"utf8"),"local receipt");
+    await download("stop");
+    console.log("PASS G6 · popup-approved same-frame download, one receipt, file bytes, path disclosed="+!!page.path);
     // A missing receipt is not a reason to press Enter or submit another copy.
     await fixture(()=>{
       window.suppressEcho=true;

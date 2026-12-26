@@ -23,7 +23,7 @@ chrome.permissions?.onRemoved?.addListener(revoked=>{
 function checkDownload(ctx,id=ctx.cmd.downloadId) {
   ctx.check();
   const state=downloadWatches.get(ctx.id);
-  if(!state || state.downloadId!==id || state.expiresAt<=Date.now() || state.epoch!==ctx.epoch ||
+  if(!state || state.bindingId!==ctx.bindingId || state.downloadId!==id || state.expiresAt<=Date.now() || state.epoch!==ctx.epoch ||
      state.leaseId!==ctx.cmd.leaseId || state.documentId!==ctx.documentId)throw new Error("DOWNLOAD_STALE: 下载观测已失效");
   checkDebugger(state.token);return state;
 }
@@ -109,12 +109,19 @@ async function downloadAction(ctx) {
   if(downloadWatches.has(id))throw new Error("DOWNLOAD_BUSY: 先停止旧观测");
   const token=await ctx.acquire("downloads");
   try {
-    const frame=(await ctx.send(token,"Page.getFrameTree")).frameTree?.frame;
+    const tree=(await ctx.send(token,"Page.getFrameTree")).frameTree;
+    let frame=tree?.frame;
+    if(ctx.downloadFramePath){
+      const children=(tree?.childFrames || []).map(item=>item.frame).filter(child=>
+        siteOrigin(child.url)===ctx.origin && new URL(child.url).pathname===ctx.downloadFramePath);
+      if(children.length!==1)throw Error("FRAME_UNAVAILABLE");
+      frame=children[0];
+    }
     if(!frame?.id || siteOrigin(frame.url)!==ctx.origin)throw new Error("FRAME_UNAVAILABLE");
     await ctx.send(token,"Page.enable");
     const standard=!!(await downloadsGranted() && chrome.downloads?.onCreated);
     ctx.check();checkDebugger(token);
-    const state={downloadId:crypto.randomUUID(),epoch:ctx.epoch,origin:ctx.origin,leaseId:cmd.leaseId,owner:cmd.owner,
+    const state={downloadId:crypto.randomUUID(),bindingId:ctx.bindingId,epoch:ctx.epoch,origin:ctx.origin,leaseId:cmd.leaseId,owner:cmd.owner,
       frameId:frame.id,documentId:ctx.documentId,path:cmd.path,token,expiresAt:Date.now()+180000,
       standard,pages:new Map(),records:new Map()};
     if(standard && !listeningDownloads){chrome.downloads.onCreated.addListener(onBrowserDownload);listeningDownloads=true;}

@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js","terminal-files.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;

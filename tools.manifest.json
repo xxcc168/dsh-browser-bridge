@@ -2549,7 +2549,9 @@
               "status",
               "read",
               "prepare",
-              "send"
+              "send",
+              "file",
+              "download"
             ],
             "description": "终端操作"
           },
@@ -2612,7 +2614,10 @@
             "type": "string",
             "enum": [
               "text",
-              "enter"
+              "enter",
+              "key",
+              "wheel",
+              "download"
             ],
             "description": "prepare 的单次操作。文字和回车分别申请"
           },
@@ -2630,6 +2635,49 @@
             "type": "string",
             "maxLength": 80,
             "description": "单独申请回车时提供之前的文字送达编号"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "prepare key 可选 Ctrl+C、Ctrl+ArrowLeft/Right、方向键、翻页、Home、End、Tab、Escape、退格及删除"
+          },
+          "dy": {
+            "type": "integer",
+            "minimum": -1200,
+            "maximum": 1200,
+            "description": "prepare wheel 垂直滚轮 CSS 像素，正数向下"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "request",
+              "status",
+              "apply",
+              "clear",
+              "cancel",
+              "stop"
+            ],
+            "description": "文件选择或下载观测阶段"
+          },
+          "fileId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前绑定的文件请求号"
+          },
+          "expectedNames": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 240
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "预期文件名，仅供用户选择时核对，不接受路径"
+          },
+          "downloadId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "经终端批准的下载请求号，phase=status 或 stop"
           }
         },
         "required": [

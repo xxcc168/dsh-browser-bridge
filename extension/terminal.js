@@ -57,6 +57,8 @@ async function runTerminal(cmd,tab){
   if(cmd.operation==="read")return readTerminal(cmd,tab);
   if(cmd.operation==="prepare")return prepareTerminal(cmd,tab);
   if(cmd.operation==="send")return sendTerminal(cmd,tab);
+  if(cmd.operation==="file")return terminalFile(cmd,tab);
+  if(cmd.operation==="download")return terminalDownload(cmd,tab);
   if(cmd.operation==="status"){
     const {binding,view}=await checkedTerminal(cmd,tab);
     return {...bindingSummary(binding,view),...terminalReviewStatus(binding),valid:true};
@@ -66,8 +68,13 @@ async function runTerminal(cmd,tab){
 
 // Bindings live only in this worker. A lease, policy or navigation change also discards pending approvals.
 const terminalBindings=new Map(),terminalPages=new Set();
-cleanupHooks.add((id,reason)=>{
+function dropTerminalBinding(id){
   terminalBindings.delete(id);
+  if(pendingFiles.get(id)?.bindingId)dropFile(id);
+  if(downloadWatches.get(id)?.bindingId)void stopDownload(id);
+}
+cleanupHooks.add((id,reason)=>{
+  dropTerminalBinding(id);
   if(reason==="removed" || reason==="navigation")terminalPages.delete(id);
 });
 // A terminal output grant covers only the dedicated bounded, redacting read. A generic extract could include secrets.
@@ -81,7 +88,7 @@ function terminalBoundary(cmd,tab){
 }
 function expireTerminalBindings(){
   for(const [id,b] of terminalBindings){
-    if(b.expiresAt<=Date.now())terminalBindings.delete(id);
+    if(b.expiresAt<=Date.now())dropTerminalBinding(id);
     else expireTerminalReview(b);
   }
 }
@@ -133,6 +140,8 @@ function terminalIdentity(origin){
     nodeKey(root),nodeKey(screen),nodeKey(input),location.pathname,top.location.pathname],
     hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,clear,
     broadcastOff:!!host.querySelector('[data-broadcast="off"],[data-broadcast="false"],[data-broadcast="0"]'),
+    point:{x:frame?rect.x+frame.clientLeft+x:x,y:frame?rect.y+frame.clientTop+y:y},
+    selected:window.getSelection()?.isCollapsed===false,
     input:!!input && !input.readOnly && !input.disabled,hasFrame:!!frame};
 }
 
@@ -174,7 +183,7 @@ async function bindTerminal(cmd,tab){
   const {view,fingerprint}=await measureTerminal(cmd,tab,b);
   if(!view.known)throw Error("TERMINAL_IDENTITY_UNKNOWN: 无法确认资产和账号，保留结构检查");
   b.fingerprint=fingerprint;
-  terminalBindings.set(tab.id,b);
+  dropTerminalBinding(tab.id);terminalBindings.set(tab.id,b);
   return bindingSummary(b,view);
 }
 async function checkedTerminal(cmd,tab){
@@ -186,7 +195,7 @@ async function checkedTerminal(cmd,tab){
     if(terminalBindings.get(tab.id)!==b || Date.now()>=b.expiresAt)throw Error("TERMINAL_BINDING_EXPIRED");
     return {binding:b,view};
   }catch(err){
-    if(terminalBindings.get(tab.id)===b)terminalBindings.delete(tab.id);
+    if(terminalBindings.get(tab.id)===b)dropTerminalBinding(tab.id);
     throw err;
   }
 }

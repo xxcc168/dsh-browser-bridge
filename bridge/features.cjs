@@ -5,6 +5,8 @@ function requiredCapabilities(action,params) {
   const flags=[];
   if(action==="terminal")flags.push("terminal-v1");
   if(action==="terminal" && ["prepare","send"].includes(params.operation))flags.push("terminal-input-v1","terminal-read-v1");
+  if(action==="terminal" && (params.operation==="download" || params.intent==="download"))flags.push("downloads-v1");
+  if(action==="terminal" && params.operation==="file")flags.push("terminal-input-v1","terminal-read-v1","files-v1");
   if(action==="terminal" && params.operation==="read")flags.push("terminal-read-v1");
   if(params.frameId && params.mode==="trusted")flags.push("frame-input-v1");
   // The original search flow remains available while older peers reconnect.

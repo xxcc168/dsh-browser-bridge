@@ -13,6 +13,7 @@ function requiredFile(id,fileId) {
   const record=pendingFiles.get(id),lease=tabControls.get(id);
   if(!record || record.fileId!==fileId || record.expiresAt<=Date.now() || record.epoch!==tabGeneration(id) ||
      !lease || !activeControl(id,lease.owner,record.leaseId))throw new Error("FILE_STALE: 文件请求已失效");
+  if(record.bindingId && terminalBindings.get(id)?.id!==record.bindingId)throw Error("FILE_STALE");
   return record;
 }
 function publicFile(record) {
@@ -113,13 +114,13 @@ async function fileAction(ctx) {
     const fileId=crypto.randomUUID();
     const result=await ctx.inject(fileControl,[{operation,selector:cmd.selector,fileId}]);
     if(!result || result.error)throw new Error(result?.error || "FILE_TARGET_UNSUPPORTED");
-    const record={...result,fileId,selector:cmd.selector,origin:ctx.origin,documentId:ctx.documentId,leaseId:cmd.leaseId,
+    const record={...result,...(ctx.fileTarget?{label:ctx.fileTarget,bindingId:ctx.bindingId}:{}),fileId,selector:cmd.selector,origin:ctx.origin,documentId:ctx.documentId,leaseId:cmd.leaseId,
       expectedNames:cmd.expectedNames,status:"pending",epoch:ctx.epoch,expiresAt:Date.now()+fileLimits.lifetime};
     record.timer=setTimeout(()=>{if(pendingFiles.get(id)===record)dropFile(id);},fileLimits.lifetime);
     pendingFiles.set(id,record);return {...publicFile(record),requiresPopup:true};
   }
   const record=requiredFile(id,cmd.fileId);
-  if(record.documentId!==ctx.documentId || record.origin!==ctx.origin)throw new Error("FILE_STALE");
+  if(record.bindingId!==ctx.bindingId || record.documentId!==ctx.documentId || record.origin!==ctx.origin)throw new Error("FILE_STALE");
   if(operation==="status")return publicFile(record);
   if(!["apply","clear","cancel"].includes(operation))throw new Error("INVALID_ARGUMENT: 文件操作");
   if(operation==="apply" && record.status==="pending")throw new Error("FILE_CONFIRMATION_REQUIRED: 请在扩展弹窗选定并确认，目标网站可能自动上传");

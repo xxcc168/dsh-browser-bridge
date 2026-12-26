@@ -34,22 +34,43 @@ async function terminalProof(cmd,tab,b){
   const stamp=await digestText(JSON.stringify([snap.source,snap.lines]));
   return {stamp,snap};
 }
+// Fixed page-level keys only. Enter has a different receipt and approval path. Clipboard paste stays unavailable.
+function terminalKey(name){
+  if(name==="Ctrl+C")return {key:"c",code:"KeyC",windowsVirtualKeyCode:67,modifiers:2};
+  if(!/^(?:Ctrl\+Arrow(?:Left|Right)|Arrow(?:Up|Down|Right|Left)|PageUp|PageDown|Backspace|Delete|Home|End|Tab|Escape)$/.test(name))
+    throw Error("KEY_UNSUPPORTED");
+  return trustedKey({key:name.replace(/^Ctrl\+/,""),modifiers:name.startsWith("Ctrl+")?["Control"]:[]});
+}
 async function prepareTerminal(cmd,tab){
   terminalWriteAccess(tab);
+  let label;
   if(cmd.intent==="text")validateTerminalText(cmd.text);
-  else if(cmd.intent!=="enter" || cmd.text!==undefined)throw Error("INVALID_ARGUMENT");
+  else if(cmd.text!==undefined)throw Error("INVALID_ARGUMENT");
+  else if(cmd.intent==="key"){
+    terminalKey(cmd.key);label=cmd.key;
+  }else if(cmd.intent==="wheel"){
+    if(!Number.isInteger(cmd.dy) || !cmd.dy || Math.abs(cmd.dy)>1200)throw Error("INVALID_ARGUMENT");
+    label=(cmd.dy>0?"向下 ":"向上 ")+Math.abs(cmd.dy)+" px";
+  }else if(cmd.intent==="download")checkSite(tab.id,tab.url,true,"downloads");
+  else if(cmd.intent!=="enter")throw Error("INVALID_ARGUMENT");
   const {binding:b,view}=await checkedTerminal(cmd,tab);
   requireTerminalFocus(view);expireTerminalReview(b);
   if(b.review || b.sending)throw Error("TERMINAL_REVIEW_PENDING");
   if(b.uncertain)throw Error("TERMINAL_OUTPUT_UNCERTAIN");
-  if(cmd.intent==="text" && b.delivery)throw Error("TERMINAL_REVIEW_PENDING");
+  if(cmd.intent!=="enter" && b.delivery)throw Error("TERMINAL_REVIEW_PENDING");
   if(cmd.intent==="enter" && (!b.delivery || !["matched","operator_confirmed"].includes(b.delivery.echo) ||
      b.delivery.id!==cmd.deliveryId))throw Error("TERMINAL_ECHO_REQUIRED: 需先独立核验本次回显");
   const {stamp,snap}=await terminalProof(cmd,tab,b);
   if(cmd.intent==="enter" && b.delivery?.stamp!==stamp)throw Error("TERMINAL_OUTPUT_CHANGED");
-  const review={id:crypto.randomUUID(),kind:cmd.intent,text:cmd.text??b.delivery?.text,hints:view.hints,stamp,
+  const review={id:crypto.randomUUID(),kind:cmd.intent,key:cmd.key,dy:cmd.dy,text:label??cmd.text??b.delivery?.text,hints:view.hints,stamp,
     deliveryId:b.delivery?.id,canvas:snap.source==="canvas",
     expiresAt:Math.min(b.expiresAt,b.delivery?.expiresAt??Infinity,Date.now()+60000),state:"pending"};
+  if(review.kind==="download"){
+    review.link=await terminalInject(b,terminalDownloadLink,[review.id,false]);
+    if(!safeFilename(review.link.name))throw Error("DOWNLOAD_TARGET_UNSUPPORTED");
+    review.text=review.link.name;
+    await checkedTerminal(cmd,tab);
+  }
   b.review=review;
   return {approvalId:review.id,expiresAt:review.expiresAt,state:"pending",dispatched:false};
 }
@@ -108,7 +129,7 @@ async function confirmTerminalEcho(cmd,tab,b,before,review){
   throw Error("TERMINAL_DELIVERY_UNKNOWN");
 }
 async function dispatchTerminalKey(token,key){
-  const method="Input.dispatchKeyEvent",down={...key,type:"keyDown",...(key.key==="Enter"?{text:"\r"}:{})};
+  const method="Input.dispatchKeyEvent",down={...key,type:key.key==="Enter"?"keyDown":"rawKeyDown",...(key.key==="Enter"?{text:"\r"}:{})};
   // Only release the same key during error recovery. Never synthesize a second press.
   try{await debugCommand(token,method,down);}
   finally{await debugCommand(token,method,{...key,type:"keyUp"});}
@@ -133,6 +154,15 @@ async function sendTerminal(cmd,tab){
     if(r.kind==="text"){
       dispatched=true;await debugCommand(token,"Input.insertText",{text:r.text});
       return await confirmTerminalEcho(cmd,tab,b,snap,r);
+    }
+    if(r.kind==="download")return await terminalDownload(cmd,tab,r,()=>{dispatched=true;});
+    if(r.kind==="key" || r.kind==="wheel"){
+      if(r.kind==="key" && r.key==="Ctrl+C" && view.selected)throw Error("TERMINAL_SELECTION_ACTIVE");
+      dispatched=true;
+      if(r.kind==="key")await dispatchTerminalKey(token,terminalKey(r.key));
+      else await debugCommand(token,"Input.dispatchMouseEvent",{type:"mouseWheel",...view.point,deltaX:0,deltaY:r.dy});
+      await checkedTerminal(cmd,tab);
+      return {dispatched:true,submitted:false,execution:"unknown",verified:false,automaticRetryAllowed:false};
     }
     if(r.kind!=="enter")throw Error("INVALID_ARGUMENT");
     dispatched=true;delete b.delivery;
