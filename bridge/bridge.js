@@ -600,6 +600,10 @@ const server=http.createServer(async(req,res)=>{
     // A journal is available only through an active same-document lease in the worker.
     if(["events","snapshot","screenshot","download","terminal"].includes(action) && !record.error) {
       record.transient=true;record.result={retained:false,cursor:data.cursor,
+        // Keep only dispatch metadata. No command, output, identifiers, image or approval is replayable.
+        ...(action==="terminal" && typeof data.dispatched==="boolean"?{dispatched:data.dispatched,
+          submitted:typeof data.submitted==="boolean"?data.submitted:undefined,
+          cleanupWarning:data.cleanupWarning==="DEBUGGER_CLEANUP_FAILED"?data.cleanupWarning:undefined}:{}),
         ...(action==="screenshot"?{tabId,imageAvailable:false,width:data.width,height:data.height,bytes:data.bytes,parts:data.parts}:{} )};
     }
     sendJson(res,record.httpStatus || 200,data);

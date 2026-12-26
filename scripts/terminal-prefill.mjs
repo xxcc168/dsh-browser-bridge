@@ -172,6 +172,53 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.equal((await status()).blocked,false);
     assert.notEqual((await call("session_status",{tabId})).sessionId,held);
     console.log("PASS H1 · unresolved input survives policy save, cleared only with operator reset and a new lease");
+    // Only fault the disposable browser's session-storage boundary after the debugger detached.
+    const failCleanup=()=>workerEval(`(${(()=>{
+      const storage=chrome.storage.session,original=storage.set;
+      storage.set=async function(data){
+        if(data.dshDebugAttached?.length===0){
+          storage.set=original;
+          throw Error("QA_STORAGE_FAILURE: synthetic cleanup failure");
+        }
+        return original.call(storage,data);
+      };
+    }).toString()})()`);
+    const cleanup=await draft();await oneClick();
+    await until(async()=>(await status()).focused,"focus before cleanup fault");
+    await failCleanup();
+    const sent=await submit(cleanup.approvalId);
+    assert.deepEqual(await counts(),[1,1]);
+    assert.equal(sent.submitted,true);assert.equal(sent.automaticRetryAllowed,false);
+    assert.equal(sent.cleanupWarning,"DEBUGGER_CLEANUP_FAILED");
+    const receipt=await call("request_status",{requestId:sent.requestId});
+    assert.equal(receipt.state,"succeeded");
+    assert.deepEqual(receipt.result,{retained:false,dispatched:true,submitted:true,cleanupWarning:"DEBUGGER_CLEANUP_FAILED"});
+    await submit(cleanup.approvalId,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await counts(),[1,1]);
+    console.log("PASS H2 · a cleanup failure preserves the actual Enter receipt, warning and replay fence");
+    // Lose the browser acknowledgement after one real keydown on the loopback fixture. A simultaneous
+    // cleanup error must not make this request look safe to repeat.
+    await reset();
+    const lost=await draft();await oneClick();
+    await until(async()=>(await status()).focused,"focus before lost acknowledgement");
+    await failCleanup();
+    await workerEval(`(${(()=>{
+      const api=chrome.debugger,original=api.sendCommand;
+      api.sendCommand=async function(target,method,params){
+        const data=await original.call(api,target,method,params);
+        if(method==="Input.dispatchKeyEvent" && params.type==="keyDown" && params.key==="Enter"){
+          api.sendCommand=original;throw Error("Synthetic key receipt loss");
+        }
+        return data;
+      };
+    }).toString()})()`);
+    const unknown=await submit(lost.approvalId,"TERMINAL_DELIVERY_UNKNOWN");
+    const saved=await call("request_status",{requestId:unknown.requestId});
+    assert.equal(unknown.state,"unknown");assert.equal(saved.state,"unknown");
+    assert.equal(saved.recovery.automaticRetryAllowed,false);
+    await until(async()=>!(await call("session_status",{tabId})).currentOwner,"unknown Enter relinquishes control");
+    assert.deepEqual(await counts(),[1,1]);
+    console.log("PASS H2 · lost key acknowledgement and failed cleanup remain unknown, no duplicate Enter");
   }finally{
     await call("close",{tabId});
     const end=await call("status");

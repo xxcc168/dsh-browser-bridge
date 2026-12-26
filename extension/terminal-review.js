@@ -239,7 +239,7 @@ async function sendTerminal(cmd,tab){
 }
 async function dispatchTerminalReview(cmd,tab,b,r){
   b.sending=true;
-  let token,dispatched=false;
+  let token,receipt,dispatched=false;
   try{
     token=await acquireDebugger(tab.id,"terminalInput");
     const {stamp,snap}=await terminalProof(cmd,tab,b);
@@ -253,22 +253,23 @@ async function dispatchTerminalReview(cmd,tab,b,r){
       // A policy refresh can invalidate the binding before the browser acknowledges this input.
       b.textInFlight=true;
       dispatched=true;await debugCommand(token,"Input.insertText",{text:r.text});
-      return await confirmTerminalEcho(cmd,tab,b,snap,r);
-    }
-    if(r.kind==="download")return await terminalDownload(cmd,tab,r,()=>{dispatched=true;});
-    if(r.kind==="key" || r.kind==="wheel"){
+      receipt=await confirmTerminalEcho(cmd,tab,b,snap,r);
+    }else if(r.kind==="download"){
+      receipt=await terminalDownload(cmd,tab,r,()=>{dispatched=true;});
+    }else if(r.kind==="key" || r.kind==="wheel"){
       if(r.kind==="key" && r.key==="Ctrl+C" && view.selected)throw Error("TERMINAL_SELECTION_ACTIVE");
       dispatched=true;
       if(r.kind==="key")await dispatchTerminalKey(token,terminalKey(r.key));
       else await debugCommand(token,"Input.dispatchMouseEvent",{type:"mouseWheel",...view.point,deltaX:0,deltaY:r.dy});
       await checkedTerminal(cmd,tab);
-      return {dispatched:true,submitted:false,execution:"unknown",verified:false,automaticRetryAllowed:false};
+      receipt={dispatched:true,submitted:false,execution:"unknown",verified:false,automaticRetryAllowed:false};
+    }else{
+      if(r.kind!=="enter")throw Error("INVALID_ARGUMENT");
+      dispatched=true;delete b.delivery;
+      await dispatchTerminalKey(token,trustedKey({key:"Enter"}));
+      await checkedTerminal(cmd,tab);
+      receipt={dispatched:true,submitted:true,execution:"unknown",verified:false,automaticRetryAllowed:false};
     }
-    if(r.kind!=="enter")throw Error("INVALID_ARGUMENT");
-    dispatched=true;delete b.delivery;
-    await dispatchTerminalKey(token,trustedKey({key:"Enter"}));
-    await checkedTerminal(cmd,tab);
-    return {dispatched:true,submitted:true,execution:"unknown",verified:false,automaticRetryAllowed:false};
   }catch(err){
     if(!dispatched){
       if(r.prefill && r.kind==="enter"){delete b.delivery;b.uncertain=true;}
@@ -276,5 +277,15 @@ async function dispatchTerminalReview(cmd,tab,b,r){
     }
     b.uncertain=true;
     throw Error("TERMINAL_DELIVERY_UNKNOWN: 终端可能已收到，请人工核验，禁止自动补发");
-  }finally{b.textInFlight=false;b.sending=false;await releaseDebugger(token);}
+  }finally{
+    b.textInFlight=false;b.sending=false;
+    // Detaching and writing the debugger journal happen AFTER input. Neither a known dispatch nor
+    // an unknown delivery may turn into a retryable failure because this separate cleanup failed.
+    try{await releaseDebugger(token);}
+    catch{
+      if(receipt)receipt.cleanupWarning="DEBUGGER_CLEANUP_FAILED";
+      else console.warn("DSH terminal: DEBUGGER_CLEANUP_FAILED");
+    }
+  }
+  return receipt;
 }
