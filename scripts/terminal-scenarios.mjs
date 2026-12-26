@@ -133,6 +133,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await popup(({grant})=>grant(tabId,"readonly",["terminalRead"]));
     await call("activate",{tabId},"SITE_READ_ONLY");
     const reading=await bind(),access={bindingId:reading.bindingId};
+    await terminal("vision",access,"SITE_PERMISSION_REQUIRED");
     const canvas=await terminal("read",access);
     assert.equal(canvas.state,"unavailable");assert.equal(canvas.source,"canvas");assert.equal(canvas.verified,false);
     await fixture(()=>{
@@ -160,7 +161,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await call("read",{tabId,frameId:gate.frameId},"TERMINAL_READ_REQUIRED");
     await call("extract",{tabId,frameId:gate.frameId,selector:".xterm-rows"},"TERMINAL_READ_REQUIRED");
     console.log("PASS G4 · read-only consent, canvas unknown, de-identified text, new output cursor, secret prompt");
-    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput","files","downloads"]));
+    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput","files","downloads","capture","terminalVision"]));
     // Only a simulated terminal in a disposable profile. Count trusted events, never run text.
     const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
     await fixture(()=>{
@@ -300,6 +301,43 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     assert.equal(readFileSync(expectedFile,"utf8"),"local receipt");
     await download("stop");
     console.log("PASS G6 · popup-approved same-frame download, one receipt, file bytes, path disclosed="+!!page.path);
+    // Read a single bounded region, never the host page or complete desktop.
+    await fixture(()=>{
+      const screen=document.querySelector("iframe").contentDocument.querySelector(".xterm-screen");
+      const ctx=screen.querySelector("canvas").getContext("2d");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,560,170);ctx.font="bold 44px Arial";ctx.fillStyle="#111";
+      ctx.fillText("DSH 7429",24,65);ctx.fillText("OUTSIDE",24,150);
+    });
+    const vision=(extra={},code)=>terminal("vision",{bindingId,region:{x:4,y:4,width:480,height:90},...extra},code);
+    await vision({region:{x:0,y:0,width:900,height:280}},"INVALID_TERMINAL_REGION");
+    const result=await vision();
+    assert.equal(result.source,"terminal-region");assert.equal(result.verified,false);
+    assert.equal(result.execution,"unknown");assert.equal(result.dataUrl,undefined);
+    if(process.platform==="win32"){
+      assert.equal(result.ocr.state,"recognized",JSON.stringify(result));
+      assert.match(result.ocr.text.replace(/\s/g,""),/7429/);
+      assert.doesNotMatch(result.ocr.text,/OUTSIDE/);
+    }
+    assert.equal((await call("request_status",{requestId:result.requestId})).result.retained,false);
+    const repeated=await vision({recognize:false});
+    assert.equal(repeated.changed,false);
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("canvas")
+      .getContext("2d").fillRect(300,40,40,24));
+    const changed=await vision({recognize:false});
+    assert.equal(changed.changed,true);assert.equal(changed.verified,false);
+    // Only an explicit image request returns a native MCP image; the metadata never contains a PNG string.
+    const imageReply=await client.callTool({name:"browser_terminal",arguments:{agentId,tabId,operation:"vision",bindingId,
+      includeImage:true,recognize:false,region:{x:4,y:4,width:480,height:90}}});
+    const png=imageReply.content.find(c=>c.type==="image"),meta=JSON.parse(imageReply.content.find(c=>c.type==="text").text);
+    assert.equal(png?.mimeType,"image/png");assert.equal(meta.width,480);assert.equal(meta.height,90);
+    assert.equal(meta.ocr.state,"disabled");assert.equal(meta.dataUrl,undefined);
+    assert.doesNotMatch(JSON.stringify(await call("request_status",{requestId:meta.requestId})),/iVBOR|7429/);
+    await fixture(()=>{const child=document.querySelector("iframe").contentDocument;
+      child.body.insertAdjacentHTML("beforeend",'<div id="blocker" style="position:fixed;inset:0;background:white;z-index:10"></div>');});
+    await vision({recognize:false},"TERMINAL_REGION_OBSCURED");
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("#blocker").remove());
+    console.log("PASS G7 · native PNG on request only, bounded pixels, occlusion refused, no cached image");
+    console.log("PASS G7 · isolated clip, OCR marker, outside text excluded, frame change never implies execution");
     // A missing receipt is not a reason to press Enter or submit another copy.
     await fixture(()=>{
       window.suppressEcho=true;

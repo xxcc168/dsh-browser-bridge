@@ -6,7 +6,7 @@ function invalid() {
 }
 // The service never opens a transfer on its own. It belongs to an existing socket and pending command.
 function acceptImagePart(request,part) {
-  if(request.action!=="screenshot" || !request.transferId || request.transferId!==part.transferId ||
+  if((request.action!=="screenshot" && !request.vision) || !request.transferId || request.transferId!==part.transferId ||
     request.leaseId!==part.leaseId || request.tabId!==part.tabId ||
     !Number.isInteger(part.chars) || part.chars<32 || part.chars>maxChars || part.chars%4 ||
     !Number.isInteger(part.index) || part.index<0 || part.index>=part.total ||

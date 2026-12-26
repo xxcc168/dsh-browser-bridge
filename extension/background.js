@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js","terminal-files.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js","terminal-files.js","terminal-vision.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -98,7 +98,8 @@ async function handleMessage(sock, raw) {
   // A restarted peer must not obtain a previous owner's cached response under a reused command id.
   // Reserve a first command synchronously. Hashing must never reorder two incoming writes.
   const signature=digestText(JSON.stringify([msg.instanceId,msg.owner,msg.leaseId,msg.command])).catch(()=>null);
-  const captureEpoch=msg.command.action==="screenshot"?tabGeneration(msg.command.tabId):undefined;
+  const imageCommand=msg.command.action==="screenshot" || (msg.command.action==="terminal" && msg.command.operation==="vision");
+  const captureEpoch=imageCommand?tabGeneration(msg.command.tabId):undefined;
   let entry = results.get(msg.id);
   if (entry) {
     const [original,incoming]=await Promise.all([entry.signature,signature]);
@@ -136,7 +137,7 @@ async function handleMessage(sock, raw) {
   // Keep the replay fence, never a second copy of a transient event stream.
   if(["events","snapshot","screenshot","download","terminal"].includes(msg.command.action))
     entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 仅保留请求状态，不缓存临时数据"});
-  if(msg.command.action==="screenshot" && response.ok) {
+  if(imageCommand && response.ok) {
     try{return await sendImage(sock,msg,response.data,captureEpoch);}
     catch(error){return send(sock,{type:"response",id:msg.id,ok:false,error:error.message});}
   }

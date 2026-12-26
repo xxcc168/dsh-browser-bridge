@@ -1,11 +1,13 @@
 "use strict";
 // Shared by the HTTP service and all adapters. A version number alone never grants access.
-const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1","search-probe-v1","terminal-v1","frame-input-v1","terminal-read-v1","terminal-input-v1"];
+const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1","search-probe-v1","terminal-v1","frame-input-v1","terminal-read-v1","terminal-input-v1","terminal-vision-v1"];
 function requiredCapabilities(action,params) {
   const flags=[];
   if(action==="terminal")flags.push("terminal-v1");
   if(action==="terminal" && ["prepare","send"].includes(params.operation))flags.push("terminal-input-v1","terminal-read-v1");
   if(action==="terminal" && (params.operation==="download" || params.intent==="download"))flags.push("downloads-v1");
+  if(action==="terminal" && ["vision","visionResult"].includes(params.operation))
+    flags.push("terminal-vision-v1","capture-v1","terminal-read-v1");
   if(action==="terminal" && params.operation==="file")flags.push("terminal-input-v1","terminal-read-v1","files-v1");
   if(action==="terminal" && params.operation==="read")flags.push("terminal-read-v1");
   if(params.frameId && params.mode==="trusted")flags.push("frame-input-v1");

@@ -2531,7 +2531,7 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "inspect 识别，bind 绑定，status 复核，read 读取可见行。prepare 申请单次动作，弹窗人工确认后 send。回车另行申请，未知勿重试。",
+      "description": "inspect 识别，bind 绑定，status 复核，read 读取可见文本，vision 局部识别。prepare 单次申请，人工确认后 send。回车另行申请，file 选件，download 跟踪。未知勿重发。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2551,7 +2551,8 @@
               "prepare",
               "send",
               "file",
-              "download"
+              "download",
+              "vision"
             ],
             "description": "终端操作"
           },
@@ -2678,6 +2679,47 @@
             "type": "string",
             "maxLength": 80,
             "description": "经终端批准的下载请求号，phase=status 或 stop"
+          },
+          "region": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8192
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8192
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1920
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1080
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false,
+            "description": "相对终端画面左上角的 CSS 像素区域，须完整可见，默认取整个可见终端"
+          },
+          "recognize": {
+            "type": "boolean",
+            "description": "默认使用 Windows 本机 OCR，无可用识别器时明确返回不可用"
+          },
+          "includeImage": {
+            "type": "boolean",
+            "description": "显式请求终端裁剪图，默认不返回。DSH 和 CLI 会将请求的图片保存到本地"
           }
         },
         "required": [

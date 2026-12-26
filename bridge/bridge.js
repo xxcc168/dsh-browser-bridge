@@ -6,6 +6,7 @@ const {WebSocketServer} = require("ws");
 const {ControlManager}=require("./control-manager.cjs");
 const {acceptImagePart,finishImage}=require("./image-transfer.cjs");
 const {WriteQueue}=require("./write-queue.cjs");
+const {recognizeLocally}=require("./terminal-ocr.cjs");
 const {extensionCode,codedError}=require("./errors.cjs");
 const {capabilities,requirements}=require("./features.cjs");
 const {controlPolicy}=require("../tools.manifest.json");
@@ -99,7 +100,7 @@ wss.on("connection",sock=>{
       if(!request || request.socket!==sock) return;
       if(msg.ok) {
         try {
-          const data=request.action==="screenshot" && (request.image || msg.data?.transferId)?finishImage(request,msg.data):msg.data;
+          const data=(request.action==="screenshot" || request.vision) && (request.image || msg.data?.transferId)?finishImage(request,msg.data):msg.data;
           request.finish(null,data);
         }catch(error){request.finish(error);}
       }
@@ -170,7 +171,8 @@ async function sendCommand(action,params,ctx) {
   if(action!=="ping" && !extInfo?.capabilities?.includes("task-window-v1"))throw error("UPGRADE_REQUIRED","旧扩展不能限制任务窗口，请重载扩展",409);
   if(ctx.tabId!==undefined && extInfo?.protocolVersion!==3)
     throw error("EXTENSION_UPGRADE_REQUIRED","请重载 Chrome 扩展以启用独占控制",409);
-  if(action==="screenshot") {
+  const vision=action==="terminal" && params.operation==="vision";
+  if(action==="screenshot" || vision) {
     const delay=nextScreenshotAt-Date.now();
     if(delay>0) await new Promise(r=>setTimeout(r,delay));
     checkContext(ctx);nextScreenshotAt=Date.now()+600;
@@ -191,10 +193,10 @@ async function sendCommand(action,params,ctx) {
       pending.delete(id);clearTimeout(timer);ctx.signal.removeEventListener("abort",abort);
       err?reject(err):resolve(data);
     };
-    const transferId=action==="screenshot" && extInfo?.capabilities?.includes("capture-v1")?randomUUID():undefined;
+    const transferId=(action==="screenshot" || vision) && extInfo?.capabilities?.includes("capture-v1")?randomUUID():undefined;
     // Structural checks are serialized with input, but an outdated frame cannot have sent an input event here.
-    const terminalCheck=action==="terminal" && ["inspect","bind","status","read","prepare"].includes(params.operation);
-    pending.set(id,{socket:sock,finish,action,terminalCheck,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
+    const terminalCheck=action==="terminal" && ["inspect","bind","status","read","prepare","vision","visionResult"].includes(params.operation);
+    pending.set(id,{socket:sock,finish,action,terminalCheck,vision,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
     timer=setTimeout(()=>finish(error("COMMAND_TIMEOUT","已发送命令的结果未知",504,false)),Math.max(1,timeout));
     ctx.signal.addEventListener("abort",abort,{once:true});
     if(ctx.signal.aborted) return abort();
@@ -246,7 +248,18 @@ async function endTask(body,ctx) {
 async function perform(action,body,ctx) {
   checkContext(ctx);
   if(action==="finish")return endTask(body,ctx);
+  if(action==="terminal" && body.operation==="visionResult")throw error("INVALID_ARGUMENT","内部回执不可直接调用");
   const result=validateActionResult(action,await sendCommand(action,body,ctx));
+  if(action==="terminal" && body.operation==="vision"){
+    const {dataUrl,ticket,...metadata}=result;
+    if(!ticket || !dataUrl?.startsWith("data:image/png;base64,"))throw error("INVALID_IMAGE","未获得终端区域",502);
+    const recognition=body.recognize===false?{state:"disabled",lines:[]}:await recognizeLocally(dataUrl,ctx);
+    // A grant may change while Windows is recognizing the image. Only the extension can revalidate it.
+    checkContext(ctx);
+    const final=await sendCommand("terminal",{tabId:ctx.tabId,bindingId:body.bindingId,
+      operation:"visionResult",ticket,recognition},ctx);
+    return {...metadata,...final,...(body.includeImage===true && final.imageAllowed?{dataUrl}:{})};
+  }
   if(action==="listTabs")return result.map(t=>({...t,control:controls.public(controls.leases.get(t.id))}));
   if(action==="close")controls.closeTab(ctx.tabId);
   if(action==="open") {

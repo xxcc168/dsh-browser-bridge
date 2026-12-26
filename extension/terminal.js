@@ -59,6 +59,8 @@ async function runTerminal(cmd,tab){
   if(cmd.operation==="send")return sendTerminal(cmd,tab);
   if(cmd.operation==="file")return terminalFile(cmd,tab);
   if(cmd.operation==="download")return terminalDownload(cmd,tab);
+  if(cmd.operation==="vision")return terminalVision(cmd,tab);
+  if(cmd.operation==="visionResult")return confirmTerminalVision(cmd,tab);
   if(cmd.operation==="status"){
     const {binding,view}=await checkedTerminal(cmd,tab);
     return {...bindingSummary(binding,view),...terminalReviewStatus(binding),valid:true};
