@@ -193,7 +193,7 @@ async function sendCommand(action,params,ctx) {
     };
     const transferId=action==="screenshot" && extInfo?.capabilities?.includes("capture-v1")?randomUUID():undefined;
     // Structural checks are serialized with input, but an outdated frame cannot have sent an input event here.
-    const terminalCheck=action==="terminal" && ["inspect","bind","status"].includes(params.operation);
+    const terminalCheck=action==="terminal" && ["inspect","bind","status","read"].includes(params.operation);
     pending.set(id,{socket:sock,finish,action,terminalCheck,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
     timer=setTimeout(()=>finish(error("COMMAND_TIMEOUT","已发送命令的结果未知",504,false)),Math.max(1,timeout));
     ctx.signal.addEventListener("abort",abort,{once:true});

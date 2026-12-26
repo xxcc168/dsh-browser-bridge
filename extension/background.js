@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -236,6 +236,7 @@ async function runCommand(cmd,marked=false) {
   const feature=enhanced?.match && !enhanced.match(cmd)?null:enhanced;
   trackSite(tab);
   if(cmd.action==="terminal")return runTerminal(cmd,tab);
+  terminalBoundary(cmd,tab);
   checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
   if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
   if(cmd.action==="screenshot"){

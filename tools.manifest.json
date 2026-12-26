@@ -2531,7 +2531,7 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "inspect 只读识别网页终端。bind 绑定唯一资产、账号和文档，status 复核目标。",
+      "description": "inspect 识别、bind 绑定、status 复核、read 读取经授权的可见终端行。纯画布及敏感提示不返回正文。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2546,7 +2546,8 @@
             "enum": [
               "inspect",
               "bind",
-              "status"
+              "status",
+              "read"
             ],
             "description": "终端操作"
           },
@@ -2588,6 +2589,22 @@
             "type": "string",
             "maxLength": 80,
             "description": "bind 返回的临时会话标识"
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "上次读取的临时游标，只相对上个画面判断追加"
+          },
+          "maxText": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 8192,
+            "description": "仅可见尾部，默认 4096"
+          },
+          "expect": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "仅对完整新增行检查的普通标记，不代表执行成功"
           }
         },
         "required": [

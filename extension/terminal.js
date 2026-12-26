@@ -45,6 +45,7 @@ async function inspectTerminal(cmd,tab) {
     if(!documentId || !result?.roots)continue;
     terminals.push({frameId,documentId,...result});
   }
+  if(terminals.length)terminalPages.add(tab.id);
   const kind=main.result.role==="web" && terminals.length?"web-terminal":main.result.role;
   return {kind,tabId:tab.id,documentId:main.documentId,terminals,
     foreignFrames:frames.filter(item=>item.result?.foreign).length,
@@ -53,6 +54,7 @@ async function inspectTerminal(cmd,tab) {
 async function runTerminal(cmd,tab){
   if(cmd.operation==="inspect")return inspectTerminal(cmd,tab);
   if(cmd.operation==="bind")return bindTerminal(cmd,tab);
+  if(cmd.operation==="read")return readTerminal(cmd,tab);
   if(cmd.operation==="status"){
     const {binding,view}=await checkedTerminal(cmd,tab);
     return {...bindingSummary(binding,view),valid:true};
@@ -61,8 +63,18 @@ async function runTerminal(cmd,tab){
 }
 
 // Bindings live only in this worker. A lease, policy or navigation change also discards pending approvals.
-const terminalBindings=new Map();
-cleanupHooks.add(id=>{terminalBindings.delete(id);});
+const terminalBindings=new Map(),terminalPages=new Set();
+cleanupHooks.add((id,reason)=>{
+  terminalBindings.delete(id);
+  if(reason==="removed" || reason==="navigation")terminalPages.delete(id);
+});
+// A terminal output grant covers only the dedicated bounded, redacting read. A generic extract could include secrets.
+function terminalBoundary(cmd,tab){
+  if(!terminalPages.has(tab.id) && !publicTabLocation(tab).redacted)return;
+  if(["readPage","extract","snapshot","observe","events","screenshot"].includes(cmd.action) ||
+     (cmd.action==="wait" && (cmd.contains!==undefined || cmd.strict || !/^(iframe|body|html)$/.test(cmd.selector))))
+    throw Error("TERMINAL_READ_REQUIRED: 使用已授权的终端专用读取");
+}
 function expireTerminalBindings(){
   for(const [id,b] of terminalBindings)if(b.expiresAt<=Date.now())terminalBindings.delete(id);
 }

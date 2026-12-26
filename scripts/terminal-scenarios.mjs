@@ -123,6 +123,38 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await terminal("status",{bindingId:old.bindingId},"TERMINAL_BINDING_EXPIRED");
     console.log("PASS G3 · account conflict, replaced DOM, expired document and released lease refused");
     console.log("PASS G3 · target binding, same-document host switch, stale token, broadcast stop");
+    const ungranted=await bind();
+    await terminal("read",{bindingId:ungranted.bindingId},"SITE_PERMISSION_REQUIRED");
+    await popup(({grant})=>grant(tabId,"readonly",["terminalRead"]));
+    await call("activate",{tabId},"SITE_READ_ONLY");
+    const reading=await bind(),access={bindingId:reading.bindingId};
+    const canvas=await terminal("read",access);
+    assert.equal(canvas.state,"unavailable");assert.equal(canvas.source,"canvas");assert.equal(canvas.verified,false);
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument;
+      doc.querySelector(".xterm-screen").insertAdjacentHTML("beforeend",
+        '<div class="xterm-rows" style="color:white"><div>starting</div><div>token=PRIVATE_VALUE</div><div>ready</div></div>');
+    });
+    const baseText=await terminal("read",access);
+    assert.equal(baseText.state,"snapshot");assert.match(baseText.text,/starting/);assert.doesNotMatch(JSON.stringify(baseText),/PRIVATE/);
+    const once=await terminal("read",{...access,cursor:baseText.cursor});
+    assert.equal(once.state,"unchanged");assert.equal(once.text,"");
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector(".xterm-rows")
+      .insertAdjacentHTML("beforeend","<div>new line</div>"));
+    const next=await terminal("read",{...access,cursor:once.cursor,expect:"new line"});
+    assert.equal(next.text,"new line");assert.equal(next.state,"appended");
+    assert.equal(next.markerSeen,true);assert.equal(next.verified,false);
+    await terminal("read",{...access,cursor:baseText.cursor},"TERMINAL_CURSOR_EXPIRED");
+    const saved=await call("request_status",{requestId:next.requestId});
+    assert.equal(saved.result.retained,false);assert.doesNotMatch(JSON.stringify(saved),/new line/);
+    await fixture(()=>{document.querySelector("iframe").contentDocument.querySelector(".xterm-rows").innerHTML="<div>Password:</div>";});
+    const locked=await terminal("read",access);
+    assert.equal(locked.state,"sensitive");assert.ok(!locked.text);
+    await fixture(()=>{document.querySelector("iframe").contentDocument.querySelector(".xterm-rows").innerHTML="<div>ready</div>";});
+    // Generic content endpoints must not bypass the terminal's output protection.
+    await call("read",{tabId,frameId:gate.frameId},"TERMINAL_READ_REQUIRED");
+    await call("extract",{tabId,frameId:gate.frameId,selector:".xterm-rows"},"TERMINAL_READ_REQUIRED");
+    console.log("PASS G4 · read-only consent, canvas unknown, de-identified text, new output cursor, secret prompt");
   }finally{
     if(tabId!==undefined)await call("close",{tabId}).catch(()=>{});
     await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
