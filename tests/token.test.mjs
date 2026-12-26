@@ -137,3 +137,59 @@ test("tool lists fit the compact metadata budget and still describe protected ac
     await mcp.close();
   }
 });
+
+// Optional fields differ across links, checkboxes and ordinary cells. Null in a compact row means absent.
+const cells=Array.from({length:20},(_,i)=>({
+  id:"",tag:"TD",href:"",className:"cell",text:i===2?"折行\n和制表\t符":"第"+i+"项",textTruncated:i===19,
+  visible:i!==9,enabled:true,...(i===2?{checked:false,value:""}:i===4?{checked:true,value:"0"}:{})
+}));
+const page={items:cells,selector:".cell",totalCount:23,count:23,returnedCount:20,found:true,truncated:true,nextOffset:20,
+  frameId:0,documentId:"doc",requestId:"read-id"};
+function expandTable({common,columns,rows}){
+  return rows.map(row=>({...common,...Object.fromEntries(columns.map((key,i)=>[key,row[i]]).filter(([,v])=>v!==null))}));
+}
+
+test("compact extraction reconstructs every cell, preserving absent values and all paging metadata",async t=>{
+  const client=fixture(t,url=>{
+    if(url.pathname==="/api/sessions")return current;
+    assert.equal(url.searchParams.has("compact"),false);
+    return page;
+  });
+  const select={...args,selector:".cell",limit:20};
+  assert.deepEqual(await output(client,"extract",select),page);
+  const result=await client.run("browser_extract",{...select,compact:true});
+  assert.deepEqual(result.data,page);
+  const {table,...metadata}=JSON.parse(result.content);
+  assert.deepEqual({...metadata,items:expandTable(table)},page);
+  assert.ok(result.content.length<JSON.stringify(page).length*.6);
+  assert.equal(table.common.enabled,true);
+  assert.equal(table.columns.includes("textTruncated"),true);
+});
+
+test("compact batch only packs successful extracts and leaves action receipts and omitted data intact",async t=>{
+  const steps=[{action:"click",selector:"#query"},{action:"extract",selector:".cell"},{action:"extract",selector:".more"}];
+  const batch={ok:true,requestId:"only",outputTruncated:true,steps:steps.map(({action},index)=>({index,action,ok:true,
+    result:[{clicked:true},page,{omitted:true,reason:"OUTPUT_BUDGET"}][index]}))};
+  const bodies=[];
+  const client=fixture(t,(url,options)=>{
+    if(url.pathname==="/api/sessions")return {...current,canWrite:true};
+    bodies.push(JSON.parse(options.body));
+    return batch;
+  });
+  const result=await client.run("browser_batch",{...args,steps,compact:true});
+  const view=JSON.parse(result.content);
+  assert.deepEqual(result.data,batch);
+  const {table,...fields}=view.steps[1].result;
+  view.steps[1].result={...fields,items:expandTable(table)};
+  assert.deepEqual(view,batch);
+  assert.equal(bodies.length,1);
+  assert.deepEqual(bodies[0],{steps});
+});
+
+test("short or ambiguous tables remain in the original shape including real nulls",async t=>{
+  let items;
+  const client=fixture(t,url=>url.pathname==="/api/sessions"?current:{items});
+  for(items of [[],[cells[0]],[...cells,{...cells[0],checked:null}],cells.map((_,i)=>({["key"+i]:i}))]){
+    assert.deepEqual(await output(client,"extract",{...args,selector:"td",compact:true}),{items});
+  }
+});

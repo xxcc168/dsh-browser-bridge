@@ -369,6 +369,10 @@
           },
           "agentName": {
             "type": "string"
+          },
+          "compact": {
+            "type": "boolean",
+            "description": "重复项转 table，共用 common，按 columns 解读 rows，null 为缺项"
           }
         },
         "required": [
@@ -1573,6 +1577,10 @@
           },
           "agentName": {
             "type": "string"
+          },
+          "compact": {
+            "type": "boolean",
+            "description": "对 extract 结果使用紧凑表格"
           }
         },
         "required": [

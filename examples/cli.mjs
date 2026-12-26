@@ -49,6 +49,8 @@ export async function main(argv=process.argv.slice(2)) {
         console.log(data.html || "");return;
       }
       if(cmd==="extract" && pos[2])args.max=Number(pos[2]);
+      // A projection is local to the adapter and never adds a second browser command.
+      if(["extract","batch"].includes(cmd) && rest.includes("--compact"))args.compact=true;
       if(cmd==="click") {if(flag("text")!==undefined){args.text=flag("text");delete args.selector;}if(flag("index")!==undefined)args.index=Number(flag("index"));}
       if(cmd==="type") {args.text=pos.slice(2).join(" ");args.clear=flag("clear")!=="false";}
       if(cmd==="key")args.key=pos[1];
