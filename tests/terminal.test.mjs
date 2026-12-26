@@ -72,13 +72,42 @@ test("terminal input requires a separate grant and a single printable line",asyn
 });
 
 // Upgrade visibility is a public contract: old guests must not be mistaken for the complete terminal release.
-test("2.1.0 advertises the complete terminal contract and bounded recognition coordinates",()=>{
-  assert.equal(manifest.version,"2.1.0");
+test("2.2.0 advertises the complete terminal contract and bounded recognition coordinates",()=>{
+  assert.equal(manifest.version,"2.2.0");
   const spec=manifest.tools.find(t=>t.name==="browser_terminal");
-  assert.deepEqual(spec.inputSchema.properties.operation.enum,["inspect","bind","status","read","prepare","send","file","download","vision"]);
+  assert.deepEqual(spec.inputSchema.properties.operation.enum,["inspect","bind","status","read","prepare","prefill","send","file","download","vision"]);
   assert.equal(spec.concurrencySafe,false);
+  validate(spec.inputSchema,{tabId:1,bindingId:"b",operation:"prefill",text:"echo TEST"});
   const region={x:0,y:0,width:128,height:96};
   validate(spec.inputSchema,{tabId:1,operation:"vision",region});
   assert.throws(()=>validate(spec.inputSchema,{tabId:1,operation:"vision",region:{...region,x:-1}}),/INVALID_ARGUMENT/);
   assert.throws(()=>validate(spec.inputSchema,{tabId:1,operation:"file",path:"forbidden"}),/INVALID_ARGUMENT/);
+});
+
+// The old grants cover only individual approvals. A draft transmits text immediately and must be opted in.
+test("prefill requires a distinct site grant, never treats Enter as text and refuses expired targets",async()=>{
+  const w=await worker();await w.control();
+  const draft=(text,extra={})=>w.command("terminal",{operation:"prefill",text,bindingId:"none",...extra});
+  const old=["terminalRead","terminalInput","input","capture","terminalVision"];
+  await w.policy("standard",old);
+  await assert.rejects(draft("demo"),/SITE_PERMISSION_REQUIRED/);
+  await w.policy("readonly",[...old,"terminalPrefill"]);
+  await assert.rejects(draft("demo"),/SITE_READ_ONLY/);
+  await w.policy("standard",[...old,"terminalPrefill"]);
+  for(const text of ["a\nb","a\r","a\u001b","token=secret","  ","x".repeat(513)])await assert.rejects(draft(text),/TERMINAL_TEXT_REJECTED/);
+  for(const extra of [{approvalId:"x"},{key:"Enter"},{intent:"enter"},{deliveryId:"d"}])await assert.rejects(draft("demo",extra),/INVALID_ARGUMENT/);
+  await assert.rejects(draft("demo"),/TERMINAL_BINDING_EXPIRED/);
+});
+
+// Refuse the new write before acquiring a tab when either partner still exposes the old workflow.
+test("pre-2.2 peers cannot silently enter the new terminal workflow",async()=>{
+  const client=new BridgeClient({autoStart:false}),requests=[];
+  const old={version:"2.1.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1",
+    "site-policy-v1","terminal-v1","terminal-read-v1","terminal-input-v1"]};
+  client.request=async(method,path)=>{requests.push(path);return {...old,connected:true,extension:old};};
+  try{
+    await assert.rejects(client.run("browser_terminal",{tabId:1,agentId:"prefill",bindingId:"b",operation:"prefill",text:"echo TEST"}),
+      {code:"UPGRADE_REQUIRED"});
+    assert.deepEqual(requests,["/api/status"]);
+  }finally{client.close();}
 });

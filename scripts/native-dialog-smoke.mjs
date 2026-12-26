@@ -106,7 +106,7 @@ acceptance: try {
   // The terminal suite runs with no native observer or debugger pre-attached, in its own local profile.
   if(process.argv.includes("--terminal-only")){
     const {verifyTerminals}=await import("./terminal-scenarios.mjs");
-    const popup=fn=>withPopup({connection,worker,until},fn);
+    const popup=(fn,options)=>withPopup({connection,worker,until},fn,options);
     // V8 usedSize covers the disposable extension worker's isolate, not the entire browser process.
     const heapUsage=async()=>(await connection.send("Runtime.getHeapUsage",{},sessionId)).usedSize;
     await verifyTerminals({base,root,popup,workerEval,until,connection,temporary,heapUsage});

@@ -5,6 +5,7 @@
   const message=(text,error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
   function filter() {
     const deny=mode.value==="deny";
+    $("prefill-only").disabled=mode.value!=="standard" || !state.site.features.terminalPrefill;
     scope.options[1].disabled=deny || !state.leaseId;
     if(scope.options[1].disabled)scope.value="site";
     for(const input of $("site-groups").querySelectorAll("input"))
@@ -36,6 +37,13 @@
   }
   tabs.onchange=()=>{state=null;$("site-controls").hidden=true;void send("dsb-get-site");};
   mode.onchange=filter;
+  // Preserve the operator's mode and scope. A preset never sends a grant or enables unrelated capabilities.
+  $("prefill-only").onclick=event=>{
+    if(!event.isTrusted || !state || mode.value!=="standard" || $("prefill-only").disabled)return;
+    const required=new Set(["terminalRead","terminalInput","terminalPrefill"]);
+    for(const input of $("site-groups").querySelectorAll("input"))input.checked=required.has(input.value);
+    message("已选择 3 项，尚未保存。请核对生效范围。");
+  };
   $("save-site").onclick=async event=>{
     if(!event.isTrusted || !state)return;
     const allow=[...$("site-groups").querySelectorAll("input:checked:not(:disabled)")].map(input=>input.value);

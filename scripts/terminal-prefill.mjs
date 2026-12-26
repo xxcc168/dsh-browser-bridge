@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import {writeFileSync,mkdirSync} from "node:fs";
+import {join} from "node:path";
+
+// All events go to a disposable loopback canvas. No application, shell or user profile is connected.
+export async function verifyPrefill({origin,call,popup,workerEval,until,connection}){
+  assert.equal(new URL(origin).hostname,"127.0.0.1");
+  const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
+  const fixture=fn=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${fn.toString()}}).then(([r])=>r.result)`);
+  const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
+  const counts=()=>fixture(()=>[window.received,window.submitted]);
+  const operation=(operation,extra={},code)=>call("terminal",{tabId,operation,...extra},code);
+  try{
+    await call("wait",{tabId,selector:"iframe",state:"visible",timeout:5000});
+    const state=await until(async()=>{const s=await operation("inspect");return s.terminals.length===1&&s;},"prefill target");
+    const {frameId,documentId}=state.terminals[0];
+    const bind=()=>operation("bind",{frameId,documentId,topDocumentId:state.documentId});
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument,input=doc.querySelector("textarea");
+      window.received=window.submitted=0;
+      input.addEventListener("input",e=>{
+        if(!e.isTrusted)return;
+        window.received++;
+        const pen=doc.querySelector("canvas").getContext("2d");
+        pen.clearRect(0,0,560,170);pen.fillStyle="#fff";pen.font="24px monospace";
+        pen.fillText(input.value,14,45);input.value="";
+      });
+      input.addEventListener("keydown",e=>{if(e.isTrusted && e.key==="Enter"){e.preventDefault();++window.submitted;}});
+    });
+    const text="echo DSH_OK_7429";
+    await operation("prefill",{bindingId:(await bind()).bindingId,text},"SITE_PERMISSION_REQUIRED");
+    assert.deepEqual(await counts(),[0,0]);
+    const permissions=["terminalInput","terminalRead","terminalPrefill"];
+    // A local selection shortcut never persists a permission before the existing trusted Save gesture.
+    await popup(async({selectTab,clickElement,evaluate})=>{
+      await selectTab(tabId);
+      assert.equal(await evaluate('!!$("prefill-only")'),true);
+      await evaluate('$("site-mode").value="readonly";$("site-mode").onchange()');
+      assert.equal(await evaluate('$("prefill-only").disabled'),true);
+      await evaluate('(()=>{$("site-mode").value="standard";$("site-mode").onchange();$("site-scope").value="lease";for(const f of $("site-groups").querySelectorAll("input"))f.checked=true;})()');
+      await clickElement('$("prefill-only")');
+      assert.deepEqual(await evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(f=>f.value).sort()'),[...permissions].sort());
+      assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
+      await clickElement('$("save-site")');
+      await until(()=>evaluate('$("site-feedback").textContent.startsWith("已保存")'),"saved prefill only");
+    });
+    const site=(await call("session_status",{tabId})).site;
+    assert.equal(site.scope,"lease");assert.deepEqual(site.allow.sort(),[...permissions].sort());
+    console.log("PASS prefill · selecting the three opt-ins changes nothing until Save, read-only stays read-only");
+    await call("activate",{tabId});await focus();
+    let {bindingId}=await bind();
+    const status=()=>operation("status",{bindingId});
+    const draft=()=>operation("prefill",{bindingId,text});
+    const submit=(approvalId,code)=>operation("send",{bindingId,approvalId},code);
+    const record=await draft();
+    assert.deepEqual(await counts(),[1,0]);
+    // Optional wall-clock test. Leaving the popup unanswered is never a click or an implicit retry.
+    if(process.argv.includes("--prefill-timeout")){
+      assert.ok(record.expiresAt>Date.now()+45000);
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,record.expiresAt-Date.now()+300)));
+      const stale=await status();
+      assert.equal(stale.blocked,true);assert.equal(stale.approval,null);assert.equal(stale.delivery,null);
+      await submit(record.approvalId,"TERMINAL_APPROVAL_EXPIRED");
+      assert.deepEqual(await counts(),[1,0]);
+      console.log("PASS prefill · actual unanswered timeout, one text and zero Enter");
+      return;
+    }
+    assert.equal(record.submitted,false);assert.equal(record.dispatched,true);
+    assert.ok(record.approvalId,"prefill must return its own Enter ticket");
+    assert.equal(record.echo,"manual_required");assert.equal(record.reviewUi,"popup");
+    assert.doesNotMatch(JSON.stringify(record),/PRIVATE|7429/);
+    await submit(record.approvalId,"TERMINAL_APPROVAL_REQUIRED");
+    let hasEvidence=false;
+    const oneClick=async(accept=true)=>{
+      await popup(async({evaluate,clickElement,send})=>{
+        await until(()=>evaluate('!$("terminal-panel").hidden'),"review of displayed text");
+        assert.equal(await evaluate('$("terminal-content").textContent'),text);
+        assert.equal(await evaluate('$("terminal-echo").getClientRects().length'),0);
+        assert.equal(await evaluate('$("terminal-consent").getClientRects().length'),0);
+        assert.equal(await evaluate('$("terminal-accept").disabled'),false);
+        // Only the isolated, synthetic approval may be saved as test evidence.
+        if(process.env.DSH_TERMINAL_REPORT && !hasEvidence){
+          const clip=await evaluate('(()=>{const r=$("terminal-panel").getBoundingClientRect();return {x:0,y:Math.max(0,Math.floor(scrollY+r.y)-6),width:418,height:Math.ceil(r.height)+12,scale:1}})()');
+          const image=await send("Page.captureScreenshot",{format:"png",clip,captureBeyondViewport:true});
+          mkdirSync(process.env.DSH_TERMINAL_REPORT,{recursive:true});
+          writeFileSync(join(process.env.DSH_TERMINAL_REPORT,"prefill.png"),Buffer.from(image.data,"base64"));
+          hasEvidence=true;
+        }
+        await evaluate('$("terminal-accept").click()');
+        assert.equal((await status()).approval?.state,"pending");
+        await clickElement(accept?'$("terminal-accept")':'$("terminal-decline")');
+      },{native:true});
+    };
+    await oneClick();
+    // No test-side activation or DOM focus after approval. Only the browser may restore it on close.
+    const reviewed=await until(async()=>{const s=await status();return s.focused&&s;},"focus restored by toolbar",3000);
+    assert.equal(reviewed.approval.state,"approved");assert.equal(reviewed.delivery.echo,"operator_confirmed");
+    assert.deepEqual(await counts(),[1,0]);
+    const entered=await submit(record.approvalId);
+    assert.equal(entered.submitted,true);assert.equal(entered.execution,"unknown");
+    await submit(record.approvalId,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await counts(),[1,1]);
+    console.log("PASS prefill · toolbar opened and restored focus, one trusted approval, one Enter, no replay");
+    // Human action is still required when the terminal exposes an exact DOM echo.
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument;
+      doc.querySelector(".xterm-screen").insertAdjacentHTML("beforeend",'<div class="xterm-rows"><div>ready&gt;</div></div>');
+      doc.querySelector("textarea").addEventListener("input",e=>{
+        const line=doc.querySelector(".xterm-rows div");
+        if(line)line.textContent+=e.target.value;
+      },true);
+    });
+    const visible=await draft();
+    assert.equal(visible.echo,"matched");assert.deepEqual(await counts(),[2,1]);
+    await operation("prefill",{bindingId,text,requestId:visible.requestId},"RESULT_NOT_RETAINED");
+    assert.equal((await call("request_status",{requestId:visible.requestId})).result.retained,false);
+    await submit(visible.approvalId,"TERMINAL_APPROVAL_REQUIRED");
+    await oneClick();
+    await until(async()=>(await status()).focused,"focus after DOM approval");
+    await fixture(()=>{document.querySelector("iframe").contentDocument.querySelector(".xterm-rows div").textContent="changed";});
+    await submit(visible.approvalId,"TERMINAL_OUTPUT_CHANGED");
+    assert.deepEqual(await counts(),[2,1]);
+    console.log("PASS prefill · exact text still needs approval, replay and changed DOM are blocked");
+    // Only the simulated operator clears the sample between independent cases and starts a new lease.
+    const reset=async()=>{
+      await fixture(()=>{
+        const doc=document.querySelector("iframe").contentDocument;
+        doc.querySelector(".xterm-rows")?.remove();
+        doc.querySelector("canvas").getContext("2d").clearRect(0,0,560,170);
+        window.received=window.submitted=0;
+      });
+      const prev=await call("session_status",{tabId});
+      await call("session",{action:"release",sessionId:prev.sessionId});
+      await call("activate",{tabId});
+      await popup(({grant})=>grant(tabId,"standard",permissions,"lease"));
+      await call("activate",{tabId});await focus();({bindingId}=await bind());
+    };
+    await reset();
+    const edited=await draft();await oneClick();
+    await until(async()=>(await status()).focused,"focus before human edit");
+    const {targetInfos}=await connection.send("Target.getTargets");
+    const local=targetInfos.find(t=>t.type==="page" && t.url.startsWith(origin+"/luna/"));
+    const {sessionId}=await connection.send("Target.attachToTarget",{targetId:local.targetId,flatten:true});
+    try{await connection.send("Input.insertText",{text:"+"},sessionId);}
+    finally{await connection.send("Target.detachFromTarget",{sessionId});}
+    await submit(edited.approvalId,"TERMINAL_INPUT_CHANGED");
+    assert.deepEqual(await counts(),[2,0]);
+    await reset();
+    const revoked=await draft();await oneClick();
+    await popup(({grant})=>grant(tabId,"readonly",["terminalRead"],"lease"));
+    await submit(revoked.approvalId,"SITE_READ_ONLY");
+    assert.deepEqual(await counts(),[1,0]);
+    console.log("PASS prefill · external edit or permission revocation consumes approval without Enter");
+    await reset();
+    // Denial leaves the line untouched and must not allow another approval against the same lease.
+    const rejected=await draft();
+    await oneClick(false);
+    assert.equal((await status()).blocked,true);
+    await submit(rejected.approvalId,"TERMINAL_APPROVAL_EXPIRED");
+    await operation("prefill",{bindingId,text},"TERMINAL_OUTPUT_UNCERTAIN");
+    await operation("bind",{frameId,documentId,topDocumentId:state.documentId},"TERMINAL_OUTPUT_UNCERTAIN");
+    assert.deepEqual(await counts(),[1,0]);
+    console.log("PASS prefill · rejection sends no Enter, no erasure and no rebinding over an unresolved line");
+  }finally{
+    await call("close",{tabId});
+    const end=await call("status");
+    assert.deepEqual([end.pending,end.controlledTabs,end.queuedWrites],[0,0,0]);
+  }
+}

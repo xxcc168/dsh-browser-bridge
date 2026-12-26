@@ -24,8 +24,12 @@ export function privatePipe(child) {
   return {send,socket:{close:()=>{input.destroy();output.destroy();stop();}}};
 }
 // A real extension-owned popup tab in the disposable profile, including trusted button clicks.
-export async function withPopup({connection,worker,until},scenario) {
-  const {targetId}=await connection.send("Target.createTarget",{url:worker.url.replace(/background\.js$/,"popup.html")});
+export async function withPopup({connection,worker,until},scenario,{native=false}={}) {
+  const url=worker.url.replace(/background\.js$/,"popup.html");
+  // For focus tests observe the action popup opened by the extension itself. Never create a stand-in tab.
+  const getPopup=async()=>(await connection.send("Target.getTargets")).targetInfos.find(t=>t.url===url);
+  const {targetId}=native?await until(getPopup,"automatic toolbar review",3000):
+    await connection.send("Target.createTarget",{url});
   try {
     const {sessionId}=await connection.send("Target.attachToTarget",{targetId,flatten:true});
     const send=(m,p)=>connection.send(m,p,sessionId);
@@ -53,8 +57,11 @@ export async function withPopup({connection,worker,until},scenario) {
       await clickElement('$("save-site")');
       await until(()=>evaluate('$("site-feedback").textContent.startsWith("已保存")'),"site permissions saved");
     };
-    return await scenario({send,evaluate,clickElement,selectTab,grant});
-  }finally{await connection.send("Target.closeTarget",{targetId});}
+    if(native)assert.equal(await evaluate('chrome.extension.getViews({type:"popup"}).includes(window)'),true);
+    const result=await scenario({send,evaluate,clickElement,selectTab,grant});
+    if(native)await until(async()=>!(await getPopup()),"native popup closed itself",3000);
+    return result;
+  }finally{if(!native)await connection.send("Target.closeTarget",{targetId});}
 }
 export async function verifySitePolicy({popup,tabId,api}) {
   await popup(async({grant})=>{

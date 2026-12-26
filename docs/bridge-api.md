@@ -1,6 +1,6 @@
 # Bridge 协议 3
 
-适用于 bridge/扩展 2.1.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
+适用于 bridge/扩展 2.2.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
 
 ## 请求与错误
 
@@ -124,8 +124,10 @@ GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn
 | `file` | `operation=request/status/apply/cancel/clear` | `files-v1` |
 | `download` | `operation=start/status/stop` | `downloads-v1` |
 | 同源子页 `click/type/key/hover` | `mode=trusted`、CSS、`frameId` 与 `documentId` | `input-v1`、`frame-input-v1` |
-| `terminal` | `inspect/bind/status/read/prepare/send/file/download/vision` | `terminal-v1`，其他授权见[终端指南](terminal.md) |
+| `terminal` | `inspect/bind/status/read/prepare/prefill/send/file/download/vision` | `terminal-v1`，其他授权见[终端指南](terminal.md) |
 | `POST /api/tabs` 的 `temporary` 和 `POST /api/sessions` 的 `keep/finish` | 临时标记、交付、结束 | `handoff-v1` |
+
+`operation=prefill` 需要 `terminal-prefill-v1`、`terminal-read-v1` 和 `terminal-input-v1`。预填立即写入一行文字，返回等待人工批准的回车编号。`status` 显示同一批准编号已获同意且焦点已恢复时，才可 `send` 一次。旧的 `prepare` 仍只生成申请。遇到超时、断线或不明结果，禁止重发。
 
 `POST /api/tabs/:id/terminal` 通过 `operation` 区分操作。所有请求串行，弹窗确认期间无需占用队列。每一步使用新的 `requestId`。状态查询仅保留元数据，重复原请求会得到 `RESULT_NOT_RETAINED`。不得自动重发、改用通用操作或调用内部图像确认接口。
 

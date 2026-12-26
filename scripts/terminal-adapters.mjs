@@ -38,7 +38,8 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
     assert.equal(registry.size,35);
     for(const [name,call] of [["DSH",dsh],["CLI",cli]]){
       const status=await call("status");
-      assert.equal(status.adapterVersion,"2.1.0");assert.ok(status.negotiatedCapabilities.includes("terminal-v1"));
+      assert.equal(status.adapterVersion,"2.2.0");assert.ok(status.negotiatedCapabilities.includes("terminal-v1"));
+      assert.ok(status.negotiatedCapabilities.includes("terminal-prefill-v1"));
       const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
       try{
         const step=(operation,args={})=>call("terminal",{operation,tabId,...args});
@@ -62,8 +63,10 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
         assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[120,60]);
         assert.doesNotMatch(JSON.stringify(image),/iVBOR|data:image|PRIVATE/);
         await assert.rejects(step("prepare",{bindingId,intent:"text",text:"no grant"}),/SITE_PERMISSION_REQUIRED/);
+        // Negotiated support in both the DSH host and CLI cannot replace a grant made in the popup.
+        await assert.rejects(step("prefill",{bindingId,text:"no grant"}),/SITE_PERMISSION_REQUIRED/);
       }finally{await call("close",{tabId});}
-      console.log("PASS G8 · "+name+" 2.1.0, inspect, bind, status, input denied, PNG bytes verified and close");
+      console.log("PASS G8 · "+name+" 2.2.0, inspect, bind, status, input and prefill denied, PNG bytes verified and close");
     }
   }finally{
     if(originalDirectory===undefined)delete process.env.DSH_BRIDGE_ARTIFACT_DIR;

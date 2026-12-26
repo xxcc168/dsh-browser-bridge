@@ -131,7 +131,7 @@ h1 {
 
 /* Put target and review before routine settings so the full decision fits in a compact popup. */
 #terminal-panel { border:1px solid #ccdce4; border-left:4px solid #136e67; background:#f7fbfb; padding:12px }
-#terminal-panel[hidden], #terminal-manual[hidden] { display:none }
+#terminal-panel[hidden], #terminal-manual[hidden], #terminal-panel .terminal-check[hidden] { display:none }
 #terminal-title { font-size:15px; line-height:1.4; color:#124940 }
 #terminal-target, #terminal-content { margin:7px 0; white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext }
 #terminal-content { padding:10px; background:#153143; color:#e4fff5; font:13px/1.55 Consolas,monospace; border-radius:6px; user-select:text }
@@ -147,3 +147,13 @@ h1 {
 #terminal-echo { display:block; width:100%; margin-top:5px; padding:7px; border:1px solid #9fb4c1; border-radius:5px; box-sizing:border-box }
 #terminal-echo:focus-visible { outline:2px solid #12665c; outline-offset:1px }
 #terminal-feedback { display:block; margin-top:6px; overflow-wrap:anywhere }
+
+/* Make the one irreversible action distinct without an extra checkbox or keyboard step. */
+#terminal-panel[data-prefilled="true"] #terminal-accept { flex:1.75 }
+#terminal-panel[data-prefilled="true"] #terminal-content { font-size:14px; line-height:1.55; white-space:break-spaces }
+
+/* Keep the prefill preset clearly separate from the site permission Save action. */
+.prefill-choice { margin:10px 0 6px; padding:9px; border-radius:6px; background:#f0f7f7 }
+#prefill-only { border:1px solid #81aeac; background:white; padding:5px 10px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
+#prefill-only:disabled { cursor:default }
+.prefill-choice p { margin:6px 0 0 }

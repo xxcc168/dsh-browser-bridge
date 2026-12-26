@@ -52,6 +52,11 @@
             <option value="site">本站持续有效</option><option value="lease">仅本次控制</option>
           </select></label>
         </div>
+        <!-- This only edits checkboxes. The operator still chooses the scope and saves the selection. -->
+        <div class="prefill-choice">
+          <button type="button" id="prefill-only">只选预填所需权限</button>
+          <p>仅勾选终端输出、输入和单行预填。预填立即发送文字，请先确认是空白命令行、单会话且广播关闭。</p>
+        </div>
         <div id="site-groups"></div>
         <p>常规操作保留脚本和表单等原有能力。只读禁止脚本、点击和写入。拒绝会停止本站控制。</p>
         <div class="buttons">

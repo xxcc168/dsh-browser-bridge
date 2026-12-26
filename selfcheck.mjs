@@ -69,9 +69,10 @@ try {
   // A shipped package must contain the on-device recognizer and negotiate every terminal capability.
   for(const file of ["terminal-ocr.ps1","terminal-ocr.cjs"])
     assert.ok(existsSync(new URL("./bridge/"+file,import.meta.url)),"Missing local OCR asset");
-  for(const operation of ["inspect","read","prepare","file","download","vision"]){
+  for(const operation of ["inspect","read","prepare","prefill","file","download","vision"]){
     const flags=features.requirements("terminal",{operation});
     assert.ok(flags.includes("terminal-v1") && flags.every(flag=>features.capabilities.includes(flag)));
+    if(operation==="prefill")for(const f of ["terminal-read-v1","terminal-input-v1","terminal-prefill-v1"])assert.ok(flags.includes(f));
   }
   const batch=manifest.tools.find(t=>t.name==="browser_batch").inputSchema;
   assert.throws(()=>validate(batch,{tabId:1,steps:[]}),/INVALID_ARGUMENT/);

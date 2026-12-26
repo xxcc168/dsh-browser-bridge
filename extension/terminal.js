@@ -55,6 +55,7 @@ async function runTerminal(cmd,tab){
   if(cmd.operation==="inspect")return inspectTerminal(cmd,tab);
   if(cmd.operation==="bind")return bindTerminal(cmd,tab);
   if(cmd.operation==="read")return readTerminal(cmd,tab);
+  if(cmd.operation==="prefill")return prefillTerminal(cmd,tab);
   if(cmd.operation==="prepare")return prepareTerminal(cmd,tab);
   if(cmd.operation==="send")return sendTerminal(cmd,tab);
   if(cmd.operation==="file")return terminalFile(cmd,tab);
@@ -189,6 +190,9 @@ async function measureTerminal(cmd,tab,b){
 async function bindTerminal(cmd,tab){
   const old=terminalBindings.get(tab.id);
   if(old)expireTerminalReview(old);
+  // A rejected or edited line is still in the terminal. Binding again cannot silently clear this stop.
+  if(old?.uncertain && old.owner===cmd.owner && old.leaseId===cmd.leaseId)
+    throw Error("TERMINAL_OUTPUT_UNCERTAIN: 请人工核验当前行并结束本次控制");
   if(old && old.expiresAt>Date.now() && (old.review || old.sending || old.delivery))
     throw Error("TERMINAL_REVIEW_PENDING: 有待确认的终端输入");
   if(!Number.isInteger(cmd.frameId)||!cmd.documentId||!cmd.topDocumentId)throw Error("INVALID_ARGUMENT: 先检查终端，提供框架及两个文档标识");

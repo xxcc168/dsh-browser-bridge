@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {verifyTerminalAdapters,sampleLatency} from "./terminal-adapters.mjs";
+import {verifyPrefill} from "./terminal-prefill.mjs";
 import {createServer} from "node:http";
 import {writeFileSync,mkdirSync,existsSync,readFileSync} from "node:fs";
 import {once} from "node:events";
@@ -84,6 +85,8 @@ export async function verifyTerminals({base,root,popup,workerEval,until,connecti
     await until(async()=>(await call("status")).connected,"isolated terminal browser");
     const metrics={browser:(await connection.send("Browser.getVersion")).product,workerInitialBytes:await heapUsage()};
     assert.equal((await client.listTools()).tools.length,35);
+    await verifyPrefill({origin,call,popup,workerEval,until,connection});
+    if(process.argv.includes("--prefill-only"))return;
     await verifyTerminalAdapters({base,origin,root,env,until,popup,temporary});
     await checkForm({call,origin,popup,until});
     tabId=(await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true})).id;

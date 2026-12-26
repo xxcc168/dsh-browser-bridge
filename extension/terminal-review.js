@@ -1,5 +1,7 @@
 // Review and dispatch are separate operations. Browser input alone never grants remote terminal access.
-featureGroups.set("terminalInput",{label:"终端输入（每次在弹窗确认）",capability:"terminal-input-v1"});
+featureGroups.set("terminalInput",{label:"终端输入与回车确认",capability:"terminal-input-v1"});
+// Older site rules must never silently enable direct text entry.
+featureGroups.set("terminalPrefill",{label:"终端单行预填（文字立即发送）",capability:"terminal-prefill-v1"});
 function terminalWriteAccess(tab){
   checkSite(tab.id,tab.url,false,"terminalInput");
   checkSite(tab.id,tab.url,true,"terminalRead");
@@ -11,8 +13,14 @@ function validateTerminalText(text){
      /(?:--password\b|-----BEGIN .*PRIVATE KEY-----)/i.test(text))
     throw Error("TERMINAL_TEXT_REJECTED: 请输入单行可打印文本，不含凭据、控制字符或行尾空白");
 }
+function abandonTerminalReview(b){
+  const r=b.review;
+  delete b.review;
+  // A prefilled line may still be on screen. Do not clear it, repeat it or grant a new Enter on this binding.
+  if(r?.kind==="echo" || r?.prefill){delete b.delivery;b.uncertain=true;}
+}
 function expireTerminalReview(b){
-  if(b.review?.expiresAt<=Date.now())delete b.review;
+  if(b.review?.expiresAt<=Date.now())abandonTerminalReview(b);
   if(b.delivery?.expiresAt<=Date.now()){
     delete b.delivery;b.uncertain=true;
   }
@@ -20,7 +28,7 @@ function expireTerminalReview(b){
 function terminalReviewStatus(b){
   expireTerminalReview(b);
   const r=b.review,d=b.delivery;
-  return {blocked:!!b.uncertain,approval:r?{approvalId:r.id,state:r.state,intent:r.kind,expiresAt:r.expiresAt}:null,
+  return {blocked:!!b.uncertain,approval:r?{approvalId:r.id,state:r.state,intent:r.kind,prefilled:!!r.prefill,expiresAt:r.expiresAt}:null,
     delivery:d?{deliveryId:d.id,echo:d.echo,expiresAt:d.expiresAt}:null};
 }
 function requireTerminalFocus(view){
@@ -63,7 +71,29 @@ function terminalKey(name){
     throw Error("KEY_UNSUPPORTED");
   return trustedKey({key:name.replace(/^Ctrl\+/,""),modifiers:name.startsWith("Ctrl+")?["Control"]:[]});
 }
-async function prepareTerminal(cmd,tab){
+// Prefill is a separate, explicitly negotiated write. A legacy prepare never transmits text.
+async function prefillTerminal(cmd,tab){
+  terminalWriteAccess(tab);checkSite(tab.id,tab.url,false,"terminalPrefill");
+  if(["intent","approvalId","deliveryId","key","dy","phase","fileId","downloadId"].some(k=>cmd[k]!==undefined))
+    throw Error("INVALID_ARGUMENT: 预填只允许单行文字");
+  const result=await prepareTerminal({...cmd,intent:"text"},tab,true);
+  // Open only in the already active browser window, after the one text dispatch has settled.
+  const b=terminalBindings.get(tab.id);
+  let reviewUi="manual";
+  if(b?.id===cmd.bindingId && b.review?.id===result.approvalId && chrome.action?.openPopup){
+    try{
+      const active=await chrome.tabs.get(tab.id),win=await chrome.windows.get(tab.windowId);
+      if(active.active && active.windowId===tab.windowId && win.focused && active.url===tab.url &&
+        terminalBindings.get(tab.id)===b && b.review?.id===result.approvalId && b.review.expiresAt>Date.now() &&
+        activeControl(tab.id,b.owner,b.leaseId)){
+        await chrome.action.openPopup({windowId:tab.windowId});
+        reviewUi="popup";
+      }
+    }catch{/* Older Chromium versions and busy toolbars require manual opening. Never repeat the text. */}
+  }
+  return {...result,reviewUi};
+}
+async function prepareTerminal(cmd,tab,prefill=false){
   terminalWriteAccess(tab);
   let label;
   if(cmd.intent==="text")validateTerminalText(cmd.text);
@@ -98,6 +128,8 @@ async function prepareTerminal(cmd,tab){
   if(b.delivery)checkTerminalEdit(b,view,review.editTicket);
   else await terminalInject(b,armTerminalEditGuard,[review.editTicket,review.expiresAt]);
   if(terminalBindings.get(tab.id)!==b)throw Error("TERMINAL_BINDING_EXPIRED");
+  // Only prefill can deliver an unsubmitted line under the separate site grant.
+  if(prefill)return dispatchTerminalReview(cmd,tab,b,{...review,prefill:true});
   b.review=review;
   return {approvalId:review.id,expiresAt:review.expiresAt,state:"pending",dispatched:false};
 }
@@ -115,14 +147,14 @@ async function terminalPopup(msg){
     if(msg.type==="dsb-terminal-pending")return {ok:true};
     throw Error("TERMINAL_APPROVAL_EXPIRED");
   }
+  if(review.prefill)checkSite(tab.id,tab.url,false,"terminalPrefill");
   if(msg.type==="dsb-terminal-pending"){
-    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,text:review.kind==="echo"?undefined:review.text,
+    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,prefilled:!!review.prefill,text:review.kind==="echo"?undefined:review.text,
       agent:tabControls.get(tab.id)?.agentName,expiresAt:review.expiresAt,canvas:review.canvas,...review.hints}};
   }
   if(msg.approvalId!==review.id)throw Error("TERMINAL_APPROVAL_EXPIRED");
   if(msg.type==="dsb-terminal-cancel"){
-    delete b.review;
-    if(review.kind==="echo"){delete b.delivery;b.uncertain=true;}
+    abandonTerminalReview(b);
     return {ok:true};
   }
   if(msg.type!=="dsb-terminal-approve" || msg.confirmed!==true || review.state!=="pending")
@@ -141,6 +173,12 @@ async function terminalPopup(msg){
   if(terminalBindings.get(tab.id)!==b || b.review!==review || review.state!=="pending" ||
      !activeControl(tab.id,b.owner,b.leaseId) || Date.now()>=review.expiresAt)throw Error("TERMINAL_APPROVAL_EXPIRED");
   checkTerminalEdit(b,view,review.editTicket);
+  if(review.prefill){
+    // The one trusted button explicitly acknowledges the visible line AND authorizes this one Enter.
+    if(review.kind!=="enter" || msg.lineChecked!==true || review.deliveryId!==b.delivery?.id ||
+       !b.delivery?.prefill || b.delivery.text!==review.text)throw Error("TERMINAL_ECHO_REQUIRED");
+    b.delivery.echo="operator_confirmed";
+  }
   if(review.kind==="echo"){
     if(msg.echo!==review.text || review.deliveryId!==b.delivery?.id)throw Error("TERMINAL_ECHO_MISMATCH");
     b.delivery.echo="operator_confirmed";delete b.review;
@@ -165,6 +203,15 @@ async function confirmTerminalEcho(cmd,tab,b,before,review){
     const delivery={id:crypto.randomUUID(),text:expected,stamp,echo:canvas?"manual_required":"matched",
       editTicket,expiresAt};
     b.delivery=delivery;
+    if(review.prefill){
+      delivery.prefill=true;
+      const approvalId=crypto.randomUUID();
+      // A DOM match is useful evidence, never consent. Canvas requires the same human check.
+      b.review={id:approvalId,kind:"enter",prefill:true,state:"pending",text:expected,hints:review.hints,
+        stamp,canvas,deliveryId:delivery.id,expiresAt,editTicket};
+      return {approvalId,deliveryId:delivery.id,echo:delivery.echo,state:"pending",submitted:false,
+        dispatched:true,expiresAt,execution:"unknown",automaticRetryAllowed:false};
+    }
     if(canvas)b.review={...review,editTicket,id:crypto.randomUUID(),deliveryId:delivery.id,kind:"echo",expiresAt:delivery.expiresAt,state:"pending"};
     return {deliveryId:delivery.id,echo:delivery.echo,submitted:false,dispatched:true,execution:"unknown",
       automaticRetryAllowed:false};
@@ -184,8 +231,14 @@ async function sendTerminal(cmd,tab){
   const r=b.review;
   if(!r || r.id!==cmd.approvalId || b.sending)throw Error("TERMINAL_APPROVAL_EXPIRED");
   if(r.state!=="approved" || r.kind==="echo")throw Error("TERMINAL_APPROVAL_REQUIRED");
+  if(r.prefill && (r.kind!=="enter" || !b.delivery?.prefill || b.delivery.echo!=="operator_confirmed" ||
+     b.delivery.id!==r.deliveryId))throw Error("TERMINAL_ECHO_REQUIRED");
   // Consume first. Failure or cancellation cannot turn this ticket into another dispatch.
-  delete b.review;b.sending=true;
+  delete b.review;
+  return dispatchTerminalReview(cmd,tab,b,r);
+}
+async function dispatchTerminalReview(cmd,tab,b,r){
+  b.sending=true;
   let token,dispatched=false;
   try{
     token=await acquireDebugger(tab.id,"terminalInput");
@@ -193,6 +246,7 @@ async function sendTerminal(cmd,tab){
     if(stamp!==r.stamp)throw Error("TERMINAL_OUTPUT_CHANGED");
     const {view}=await checkedTerminal(cmd,tab);
     requireTerminalFocus(view);terminalWriteAccess(tab);checkDebugger(token);
+    if(r.prefill)checkSite(tab.id,tab.url,false,"terminalPrefill");
     checkTerminalEdit(b,view,r.editTicket);
     if(r.expiresAt<=Date.now() || (r.kind==="enter" && r.deliveryId!==b.delivery?.id))throw Error("TERMINAL_APPROVAL_EXPIRED");
     if(r.kind==="text"){
@@ -214,7 +268,10 @@ async function sendTerminal(cmd,tab){
     await checkedTerminal(cmd,tab);
     return {dispatched:true,submitted:true,execution:"unknown",verified:false,automaticRetryAllowed:false};
   }catch(err){
-    if(!dispatched)throw err;
+    if(!dispatched){
+      if(r.prefill && r.kind==="enter"){delete b.delivery;b.uncertain=true;}
+      throw err;
+    }
     b.uncertain=true;
     throw Error("TERMINAL_DELIVERY_UNKNOWN: 终端可能已收到，请人工核验，禁止自动补发");
   }finally{b.sending=false;await releaseDebugger(token);}
