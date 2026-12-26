@@ -1,6 +1,8 @@
-# dsh-browser-bridge 2.2.1
+# dsh-browser-bridge 2.3.0
 
-统一维护 Chrome 扩展、本机 HTTP/WebSocket 服务和 MCP、DSH、CLI 入口。三个入口共用 lib/runtime.js，并从 tools.manifest.json 注册 35 个工具。
+统一维护 Chrome 扩展、本机 HTTP/WebSocket 服务和 MCP、DSH、CLI 入口。三个入口共用 lib/runtime.js，默认从 tools.manifest.json 注册全部 35 个工具。
+
+**2.3.0 升级提示**　连接正常、控制有效时，三个状态工具默认返回摘要。依赖 `site.features` 或原始能力清单的脚本请传 `full: true`，或为适配器设置 `DSH_BRIDGE_FULL_STATUS=1`。表格精简、正文增量和工具分组均需显式开启。用法、兼容范围和测量结果见[精简输出指南](docs/token-usage.md)。
 
 **JumpServer 与网页终端** 请先读[终端操作指南](docs/terminal.md)。先识别和绑定目标，再按站点授权。`prefill` 会立即输入一行。快捷模式传入 `waitForApprovalMs` 后，操作者核对目标和整行，点一次批准，原请求复核后发送回车。可选的 Canvas 画面比对只在浏览器内运行。原有分步确认仍可用。
 
@@ -72,7 +74,7 @@ dsh-browser-bridge/
 
 ## 当前版本与升级
 
-- 版本 2.2.1，协议 3。运行 `browser_status` 核对三端 `versionsMatch=true`、`taskWindowAvailable=true`；磁盘版本不代表运行版本。
+- 版本 2.3.0，协议 3。运行 `browser_status` 核对三端 `versionsMatch=true`、`taskWindowAvailable=true`。磁盘版本不代表运行版本。
 - 需要 Node 22+、Chrome 120+；继续使用现有依赖，不需要新增软件包。
 - 当前默认读取预算、后台打开与定位要求见“工具”和“输出和恢复”；版本变化见 [CHANGELOG](CHANGELOG.md)。
 - 修改磁盘源码不等于运行进程已升级。重启 bridge、重载扩展并重连 MCP 客户端；DSH 接入方式见 [DSH 接入](docs/dsh-plugin.md)。
@@ -151,6 +153,9 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 当前启用与故障处置见 [运维说明](docs/runbook.md#原生弹窗启用与权限故障)，历史修订和验证记录见 [CHANGELOG](CHANGELOG.md)。
 
 ## 输出和恢复
+
+- `browser_status`、`browser_session_status` 和 `browser_ensure_session` 可用 `full: true` 查看完整回执。摘要中按 `negotiatedCapabilities` 和 `site.available` 判断当前可用项。遇到占用、用户停止、版本不匹配或页面阻塞时，保留完整诊断。
+- `browser_extract` 和 `browser_batch` 可传顶层 `compact: true`。成功提取的数据可能以 `table` 或原来的 `items` 返回。`browser_read` 可传 `delta: true` 获取游标，下一次传 `cursor` 比较正文。详见[还原和续读示例](docs/token-usage.md)。
 
 遇到 `SEARCH_VERIFICATION_REQUIRED` 时让用户在 `details.tabId` 对应的原页自行处理。完成后由同一任务再次调用 `browser_search`，保留原 `engine` 和 `query`，把该标签号作为 `resumeTabId` 传入。续读只读取当前结果，保留页面。控制已失效时先查看 `browser_session_status`。具体错误和版本要求见[搜索与续读](docs/bridge-api.md#搜索与续读)。
 

@@ -1,3 +1,4 @@
+import "./adapter-fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BridgeClient} from "../lib/runtime.js";

@@ -1,3 +1,4 @@
+import "./adapter-fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {worker} from "./worker-fixture.mjs";
@@ -72,8 +73,8 @@ test("terminal input requires a separate grant and a single printable line",asyn
 });
 
 // Upgrade visibility is a public contract: old guests must not be mistaken for the complete terminal release.
-test("2.2.1 advertises the complete terminal contract and bounded recognition coordinates",()=>{
-  assert.equal(manifest.version,"2.2.1");
+test("2.3.0 advertises the complete terminal contract and bounded recognition coordinates",()=>{
+  assert.equal(manifest.version,"2.3.0");
   const spec=manifest.tools.find(t=>t.name==="browser_terminal");
   assert.deepEqual(spec.inputSchema.properties.operation.enum,["inspect","bind","status","read","prepare","prefill","send","file","download","vision"]);
   assert.equal(spec.concurrencySafe,false);

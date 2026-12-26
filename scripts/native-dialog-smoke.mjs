@@ -16,6 +16,9 @@ import {verifyEnhancements} from "./enhanced-scenarios.mjs";
 import {privatePipe,withPopup,verifySitePolicy} from "./extension-fixture.mjs";
 
 const root=fileURLToPath(new URL("..",import.meta.url));
+// This process and its disposable children exercise the default 35-tool release contract.
+delete process.env.DSH_BRIDGE_PROFILE;
+delete process.env.DSH_BRIDGE_FULL_STATUS;
 const browserPath=process.argv.slice(2).find(arg=>!arg.startsWith("--")) || process.env.DSH_BROWSER_BINARY || [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe",

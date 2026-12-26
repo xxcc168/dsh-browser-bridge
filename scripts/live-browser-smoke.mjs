@@ -24,8 +24,10 @@ const startedAt=Date.now();let success=false,nativeTab,retention;
 async function invoke(name,args={},expectedError) {
   usedTools.add(name);
   // Public status has no identity fields in its schema; do not rely on the SDK stripping unknown keys.
-  const reply=await client.callTool({name,arguments:name==="browser_status"?{}:{agentId,agentName:"Live release validation",...args}},undefined,{timeout:130000});
+  const reply=await client.callTool({name,arguments:name==="browser_status"?args:{agentId,agentName:"Live release validation",...args}},undefined,{timeout:130000});
   const text=reply.content.filter(block=>block.type==="text").map(block=>block.text).join("\n");
+  // A read with an empty suffix still has a header and newline. JSON.parse alone erases that boundary.
+  if(name==="browser_read" && !reply.isError && !expectedError)return text;
   let data;try{data=JSON.parse(text);}catch{data=text;}
   if(name==="browser_search" && reply.isError && Number.isInteger(data.details?.tabId))owned.add(data.details.tabId);
   if(expectedError) {assert.equal(reply.isError,true,text);assert.match(text,expectedError);return data;}
@@ -133,6 +135,62 @@ try {
     assert.equal((await invoke("browser_scroll",{tabId,dy:350})).scrolled,true);
     await invoke("browser_scroll",{tabId,dy:-10000});
     await invoke("browser_screenshot",{tabId});
+  });
+  // Exercise the public MCP wire format against real document ids and actual, restorable DOM rows.
+  if(isolated)await scenario("brief and full status preserve live permissions and control decisions",async()=>{
+    const full=await invoke("browser_status",{full:true});
+    assert.ok(full.capabilities.length && full.extension.capabilities.length);
+    assert.equal(state.capabilities,undefined);
+    assert.deepEqual(full.negotiatedCapabilities,state.negotiatedCapabilities);
+    const brief=await invoke("browser_session_status",{tabId});
+    const detail=await invoke("browser_session_status",{tabId,full:true});
+    assert.equal(brief.site.features,undefined);
+    assert.deepEqual(brief.site.allow,detail.site.allow);
+    assert.deepEqual(brief.site.available,Object.keys(detail.site.features).filter(k=>detail.site.features[k].available));
+    for(const k of ["sessionId","tabGeneration","canRead","canWrite","recovery","currentOwner"])assert.deepEqual(brief[k],detail[k]);
+  });
+  if(isolated)await scenario("incremental text verifies unchanged, append, replace and partial reads",async()=>{
+    // Use a separate preformatted region so whitespace at the original boundary is deterministic.
+    await invoke("browser_eval",{tabId,expression:`(()=>{
+      const pre=document.createElement('pre');pre.id='wire-text';pre.textContent='原文😀'.repeat(200);
+      document.body.append(pre);return true;
+    })()`});
+    const read=async extra=>{
+      const reply=await invoke("browser_read",{tabId,selector:"#wire-text",...extra});
+      const at=reply.indexOf("\n");return [JSON.parse(reply.slice(0,at)),reply.slice(at+1)];
+    };
+    const [first,original]=await read({delta:true});assert.equal(first.change,"snapshot");
+    assert.equal(original,"原文😀".repeat(200));assert.ok(first.cursor);
+    const [same,empty]=await read({cursor:first.cursor});
+    assert.equal(same.change,"unchanged");assert.equal(empty,"");
+    await invoke("browser_eval",{tabId,expression:"document.getElementById('wire-text').append('新增')"});
+    const [more,suffix]=await read({cursor:first.cursor});assert.equal(more.change,"appended");assert.equal(suffix,"新增");
+    const [partial,part]=await read({cursor:more.cursor,maxText:256});
+    assert.equal(partial.change,"partial");assert.equal(partial.cursor,null);assert.equal(partial.nextOffset,256);
+    assert.equal(part,original.slice(0,256));
+    await invoke("browser_eval",{tabId,expression:"document.getElementById('wire-text').textContent='替换'"});
+    const [changed,replacement]=await read({cursor:more.cursor});assert.equal(changed.change,"replaced");assert.equal(replacement,"替换");
+  });
+  if(isolated)await scenario("compact extracts and batches reproduce original DOM rows and paging",async()=>{
+    await invoke("browser_eval",{tabId,expression:`(()=>{
+      const fixture=document.getElementById('wire-text');
+      for(let i=0;i<24;i++){
+        const cell=document.createElement('span');cell.className='wire-cell';cell.textContent='记录 '+i;fixture.append(cell);
+      }
+      return true;
+    })()`});
+    const fields={selector:".wire-cell",limit:20};
+    const baseline=await invoke("browser_extract",{tabId,...fields});
+    assert.equal(baseline.items.length,20);assert.equal(baseline.nextOffset,20);
+    const single=await invoke("browser_extract",{tabId,...fields,compact:true});
+    const batch=await invoke("browser_batch",{tabId,compact:true,steps:[{action:"extract",...fields}]});
+    for(const view of [single,batch.steps[0].result]){
+      const {common,columns,rows}=view.table;
+      const items=rows.map(row=>({...common,...Object.fromEntries(columns.map((k,i)=>[k,row[i]]).filter(([,v])=>v!==null))}));
+      assert.deepEqual(items,baseline.items);
+      for(const k of ["totalCount","returnedCount","truncated","nextOffset"])assert.equal(view[k],baseline[k]);
+    }
+    await invoke("browser_eval",{tabId,expression:"document.getElementById('wire-text').remove()"});
   });
   if(isolated)await scenario("all seven enhanced MCP tools on an explicitly authorized loopback document",async()=>{
     const {observationId}=await invoke("browser_observe",{tabId,operation:"start",categories:["console"]});

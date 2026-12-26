@@ -5,6 +5,7 @@ import {dirname,join} from "node:path";
 import {readFileSync} from "node:fs";
 import {promisify} from "node:util";
 import {apply} from "../lib/index.js";
+import {manifest} from "../lib/runtime.js";
 
 const exec=promisify(execFile);
 // Exercise the actual public API. An isolated fixture never reuses an ambient bridge URL or task.
@@ -38,7 +39,12 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
     assert.equal(registry.size,35);
     for(const [name,call] of [["DSH",dsh],["CLI",cli]]){
       const status=await call("status");
-      assert.equal(status.adapterVersion,"2.2.1");assert.equal(status.versionsMatch,true);
+      // Exercise both diagnostic formats before attempting an isolated terminal operation.
+      assert.equal(status.adapterVersion,manifest.version);assert.equal(status.versionsMatch,true);
+      assert.equal(status.capabilities,undefined);
+      const full=await call("status",{full:true});
+      assert.ok(full.capabilities.length && full.extension.capabilities.length);
+      assert.deepEqual(status.negotiatedCapabilities,full.negotiatedCapabilities);
       for(const flag of ["terminal-v1","terminal-prefill-v1","terminal-quick-v1","terminal-screen-guard-v1"])
         assert.ok(status.negotiatedCapabilities.includes(flag));
       const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
@@ -104,7 +110,7 @@ export async function verifyTerminalAdapters({base,origin,root,env,until,popup,t
         assert.doesNotMatch(JSON.stringify(result),/LOCAL_ADAPTER|data:image|reviewKey|approvalId/);
         console.log("PASS H6 · "+name+" guarded quick approval received 1 text and 1 Enter, confirmation to receipt "+elapsed+" ms");
       }finally{await call("close",{tabId});}
-      console.log("PASS G8 · "+name+" 2.2.1, inspect, bind, status, input and prefill denied without grants, PNG verified and close");
+      console.log("PASS G8 · "+name+" "+manifest.version+", both status formats, inspect, bind, input and prefill denied without grants, PNG verified and close");
     }
   }finally{
     if(originalDirectory===undefined)delete process.env.DSH_BRIDGE_ARTIFACT_DIR;

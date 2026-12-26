@@ -1,10 +1,10 @@
 # 网页终端操作指南
 
-适用版本为 2.2.1，协议 3。`browser_terminal` 可识别 JumpServer 的 Luna 页面、同源 KoKo 子页面和常见 xterm 结构。操作前先确认只有一个获授权的测试会话。运维操作可能立即影响远端。遇到密码、验证码、广播、多会话或目标不清，请停止并交给操作者。
+适用版本为 2.3.0，协议 3。`browser_terminal` 可识别 JumpServer 的 Luna 页面、同源 KoKo 子页面和常见 xterm 结构。操作前先确认只有一个获授权的测试会话。运维操作可能立即影响远端。遇到密码、验证码、广播、多会话或目标不清，请停止并交给操作者。
 
 ## 第一次使用
 
-1. 在任务空闲时[重载扩展并更新服务与适配器](runbook.md)。`browser_status` 应报告三端 2.2.1，工具列表应有 35 项。
+1. 在任务空闲时[重载扩展并更新服务与适配器](runbook.md)。`browser_status` 应报告三端 2.3.0，工具列表应含 `browser_terminal`。默认组 35 项，终端组 10 项。若脚本检查 `site.features`，调用 `browser_session_status` 时传 `full: true`。
 2. 由操作者自行登录，打开已授权的终端并确认资产、账号和当前工作窗口。不要向工具传递连接链接、令牌、口令或登录参数。
 3. 根据 `browser_tabs` 找到标签号。使用同一任务身份调用 `inspect`。结构检查无需授予回显权限，结果包含文档标识、候选数量、画布层数、文本行能力和焦点状态。`contentRead=false`。已识别的 JumpServer 连接地址在标签、框架和会话摘要中省略查询参数及原始标题。
 4. 核对 `terminals` 只有一个候选，`ambiguous=false`。使用顶层 `documentId` 和候选的 `frameId`、`documentId` 调用 `bind`。保留返回的 `bindingId`。绑定后用 `status` 检查焦点、遮挡、批准状态和送达编号。

@@ -1,9 +1,11 @@
+import "./adapter-fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BridgeClient,manifest} from "../lib/runtime.js";
 
 // Exercise the public adapter against a deterministic HTTP peer. No ambient bridge or browser is used.
-const capabilities=["atomic-session-v1","task-window-v1","terminal-prefill-v1","terminal-quick-v1"];
+const capabilities=["atomic-session-v1","task-window-v1","terminal-prefill-v1","terminal-quick-v1",
+  "terminal-v1","terminal-read-v1","observation-v1"];
 const peer={version:manifest.version,protocolVersion:3,capabilities};
 const ready={...peer,ok:true,connected:true,extension:{...peer,name:"Example"},port:8765,
   controlPolicy:manifest.controlPolicy,instanceId:"instance",heartbeatAgeMs:25,pending:2,queuedWrites:3,controlledTabs:4};
@@ -266,6 +268,20 @@ test("incremental cursors fail closed before control and never suppress unrelate
   const before=ops;
   await assert.rejects(read({cursor}),{code:"CONTROL_STOPPED"});
   assert.equal(ops,before+1);
+});
+
+// Only browser_read may handle its cursor locally. Existing event and terminal cursors are opaque.
+test("the adapter forwards terminal and event cursors unchanged to the extension",async t=>{
+  const commands=[];
+  const client=fixture(t,(url,options)=>{
+    if(url.pathname==="/api/sessions")return current;
+    commands.push([url.pathname,JSON.parse(options.body)]);
+    return {cursor:"next",truncated:false};
+  });
+  const event={observationId:"observe-1",cursor:321},terminal={bindingId:"local",operation:"read",cursor:"opaque-previous"};
+  assert.equal((await output(client,"events",{...args,...event})).cursor,"next");
+  assert.equal((await output(client,"terminal",{...args,...terminal})).cursor,"next");
+  assert.deepEqual(commands,[["/api/tabs/12/events",event],["/api/tabs/12/terminal",terminal]]);
 });
 
 test("CLI shorthand supports cross-invocation deltas and compact rows without changing raw HTML",async t=>{

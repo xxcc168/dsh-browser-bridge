@@ -33,4 +33,8 @@ npm test
 
 ## 兼容性
 
+`lib/runtime.js` 在构造客户端时读取 `tools.manifest.json` 的 `profiles`。DSH 与 MCP 按 `client.tools` 注册，CLI 常规命令执行前也核对这份清单。工具组只影响发现与调用入口，不代替服务端权限。
+
+`lib/output.js` 在完成实际调用后生成返回文本。`full`、`compact`、正文的 `delta` 和 `cursor` 均由适配器处理，不能写入 HTTP 动作签名。事件、语义快照与终端使用各自的游标，按原协议传输。`BridgeClient.run` 的 `data` 仍保留原始结果。新增投影的约定见[精简输出指南](token-usage.md)。
+
 三入口使用 `negotiatedCapabilities` 确认实时能力，不能仅以磁盘版本推断。增强工具调用和批次内标记都需协商成功。CLI 可用 `call browser_<工具> <JSON>` 访问全部新参数。MCP 返回截图图片块和必要的坐标信息，CLI 与 DSH 返回本地文件路径及元数据。`browser_session` 的 `finish` 是明确的任务结束信号，适配器退出不会主动关页。

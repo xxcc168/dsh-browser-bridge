@@ -1,6 +1,8 @@
+import "./adapter-fixture.mjs";
 import {test,before,after} from "node:test";
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFile} from "node:child_process";
+import {promisify} from "node:util";
 import {createRequire} from "node:module";
 import net from "node:net";
 import http from "node:http";
@@ -109,6 +111,13 @@ async function attach() {
     if(c.action==="wait")data={found:c.selector!=="#missing"};
     if(c.action==="type")data={typed:true,verified:true,length:c.text?.length};
     if(c.action==="extract")data={items:[{tag:"A",text:"Result",href:"https://example.com/"}],totalCount:1,returnedCount:1};
+    // Data for the three public adapters. The loopback bridge must never forward formatting hints.
+    if(c.selector==="#format"){
+      if(c.action==="extract")data={items:Array.from({length:12},(_,i)=>({tag:"TD",text:"记录"+i,visible:true,checked:false})),
+        returnedCount:12,totalCount:15,nextOffset:12,truncated:true};
+      if(c.action==="readPage")data={text:"正文😀",title:"Fixture",url:"https://fixture.test/",documentId:"doc-"+c.tabId,
+        totalChars:4,offset:0,nextOffset:null,truncated:false};
+    }
     if(c.action==="evaluate")data={ok:true,json:"42"};
     if(c.action==="close"){sock.send(JSON.stringify({type:"tabClosed",tabId:c.tabId}));data={closed:c.tabId};}
     if(c.action==="screenshot")data={dataUrl:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII="};
@@ -183,6 +192,22 @@ test("duplicate request is not replayed; request id and status are owner bound",
   assert.equal((await api("/api/tabs/12/click",{selector:"#different"},head)).status,409);
   assert.equal((await api("/api/requests/dedupe",undefined,{"X-DSH-Owner":B})).status,403);
 });
+// Reformatting an already acknowledged batch must not change its deduplication key or replay a click.
+test("switching compact mode reuses the original batch receipt and dispatches each step once",async()=>{
+  const client=new BridgeClient({url:base,autoStart:false});
+  const args={tabId:923,requestId:"batch-format",agentId:"batch-format",
+    steps:[{action:"click",selector:"#once-formatted"},{action:"extract",selector:"#format"}]};
+  try{
+    const packed=await client.run("browser_batch",{...args,compact:true});
+    assert.equal(JSON.parse(packed.content).steps[1].result.table.rows.length,12);
+    const normal=await client.run("browser_batch",args);
+    assert.equal(JSON.parse(normal.content).steps[1].result.items.length,12);
+    assert.deepEqual(normal.data,packed.data);
+    assert.deepEqual(calls.filter(c=>c.tabId===923).map(c=>c.action),["click","extract"]);
+    const receipt=await client.run("browser_request_status",{requestId:args.requestId,agentId:args.agentId});
+    assert.equal(receipt.data.state,"succeeded");
+  }finally{await client.releaseControls();client.close();}
+});
 test("cancelled and expired queued clicks never reach extension",async()=>{
   const blocker=api("/api/tabs/13/click",{selector:"#hold"});await pause(25);
   const abort=new AbortController();
@@ -242,6 +267,49 @@ test("MCP enforces task identity even when two agents share one connection",asyn
     const waited=await client.callTool({name:"browser_wait",arguments:{tabId:17,agentId:"task-A",selector:"#missing",timeout:1}});
     assert.equal(waited.isError,true);assert.match(waited.content[0].text,/WAIT_TIMEOUT/);
   }finally{await client.close();}
+});
+test("DSH, MCP and standalone CLI round-trip compact tables and cursors through the actual bridge",async()=>{
+  const registered=new Map(),dispose=[],agent={};
+  const client=new Client({name:"wire-formats",version:"1"});
+  const env={...process.env,DSH_BRIDGE_URL:base,DSH_BRIDGE_AUTOSTART:"false",DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_PROFILE:"all"};
+  const entry=file=>fileURLToPath(new URL("../examples/"+file,import.meta.url));
+  const transport=new StdioClientTransport({command:process.execPath,args:[entry("mcp-server.mjs")],env,stderr:"pipe"});
+  const dsh=async (name,args)=>(await registered.get(name).execute(args,{agent})).content;
+  const mcp=async (name,args)=>{
+    const result=await client.callTool({name,arguments:{agentId:"mcp-format",...args}});
+    assert.notEqual(result.isError,true,result.content[0].text);return result.content[0].text;
+  };
+  // Each CLI invocation is a new process. Remove just the newline added by console.log.
+  const cli=async(name,args)=>{
+    const {stdout}=await promisify(execFile)(process.execPath,[entry("cli.mjs"),"call",name,JSON.stringify({agentId:"cli-format",...args})],
+      {windowsHide:true,env,timeout:12000});
+    return stdout.replace(/\r?\n$/,"");
+  };
+  try{
+    await client.connect(transport);
+    apply({tools:{register:t=>registered.set(t.name,t)},on:(_name,fn)=>dispose.push(fn)},
+      {profile:"all",port,autoStart:false,requestTimeoutMs:10000});
+    for(const [tabId,run] of [[920,dsh],[921,mcp],[922,cli]]){
+      const params={tabId,selector:"#format"};
+      const first=await run("browser_read",{...params,delta:true});
+      const [head,text]=first.split("\n");assert.equal(text,"正文😀");
+      const {change,cursor}=JSON.parse(head);assert.equal(change,"snapshot");assert.ok(cursor);
+      const second=await run("browser_read",{...params,cursor});
+      assert.equal(second.endsWith("\n"),true);assert.equal(JSON.parse(second).change,"unchanged");
+      const {table,nextOffset}=JSON.parse(await run("browser_extract",{...params,compact:true}));
+      assert.equal(nextOffset,12);assert.equal(table.common.checked,false);
+      assert.deepEqual(table.columns,["text"]);assert.deepEqual(table.rows.at(-1),["记录11"]);
+      const seen=calls.filter(c=>c.tabId===tabId && c.selector==="#format");
+      assert.deepEqual(seen.map(c=>c.action),["readPage","readPage","extract"]);
+      assert.ok(seen.every(c=>!("compact" in c || "delta" in c || "cursor" in c)));
+      const status=JSON.parse(await run("browser_session_status",{tabId,full:true}));
+      assert.equal(status.canRead,true);assert.ok(status.instanceId);
+      await run("browser_session",{action:"release",sessionId:status.sessionId});
+    }
+  }finally{
+    for(const fn of dispose)await fn();
+    await client.close();
+  }
 });
 test("DSH agent context isolates tasks despite conflicting caller-provided labels",async()=>{
   const registered=[],dispose=[];

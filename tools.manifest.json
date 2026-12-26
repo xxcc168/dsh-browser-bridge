@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,

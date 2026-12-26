@@ -1,5 +1,7 @@
 # DSH 插件维护
 
+默认注册全部 35 项。若宿主只处理日常网页或终端，可在 MCP 的 `env` 下分别设置 `DSH_BRIDGE_PROFILE: 'core'` 或 `DSH_BRIDGE_PROFILE: 'terminal'`。原生接入用 `profile`，非空时优先于环境变量。需要完整状态字段的旧脚本可设置 `DSH_BRIDGE_FULL_STATUS: '1'`。修改后重连适配器。见[组别与返回格式](token-usage.md)。
+
 推荐通过 DSH 的 @deepseek-ai/dsh-mcp-client 连接本项目 examples/mcp-server.mjs。共享 35 个工具，不需要在 profile dependencies 中再安装旧版原生插件。宿主缺少任务元数据时，调用者仍须按 README 传稳定 agentId。
 
 在 profile 的 cordis.patch.yml 合并以下条目，保留其余配置，并将 `C:/path/to/dsh-browser-bridge` 替换为实际项目绝对路径：
