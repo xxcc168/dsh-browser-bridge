@@ -1,8 +1,11 @@
 "use strict";
 // Shared by the HTTP service and all adapters. A version number alone never grants access.
-const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1"];
+const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1","search-probe-v1"];
 function requiredCapabilities(action,params) {
   const flags=[];
+  // The original search flow remains available while older peers reconnect.
+  if((action==="wait" && params.searchProbe===true) || (action==="extract" && params.searchProbe==="heading") ||
+    (action==="close" && params.expectedGeneration!==undefined))flags.push("search-probe-v1");
   if(action==="dialog" || action==="dialoghandle")flags.push("native-dialog-v1");
   if(action==="observe" || action==="events" || params.observationId!==undefined)flags.push("observation-v1");
   if(action==="snapshot" || params.strict || params.ref || params.role!==undefined || params.name!==undefined)flags.push("snapshot-v1");

@@ -83,7 +83,10 @@ function inspectInput(request) {
         if(request.clear)el.select();else el.setSelectionRange(el.value.length,el.value.length);
       }else el.focus({preventScroll:true});
     }
-    const result={x,y,width:rect.width,height:rect.height,tag:el.tagName,basis:basis(),focused:document.activeElement===el};
+    // Keep identity local to this document. A selector matching a replacement node is not the same target.
+    const ids=globalThis.__dshInputIdsV3 ??= {map:new WeakMap(),next:0};
+    if(!ids.map.has(el))ids.map.set(el,++ids.next);
+    const result={x,y,width:rect.width,height:rect.height,tag:el.tagName,nodeId:ids.map.get(el),basis:basis(),focused:document.activeElement===el};
     if(phase==="prepare" && action==="type" && !request.clear)result.prefix=String(el.value);
     if(phase==="verifyType"){
       const actual=String(el.value);result.length=actual.length;result.verified=actual===request.expectedValue;
@@ -114,6 +117,7 @@ async function inspect(ctx,args) {
   return result;
 }
 function stable(a,b) {
+  if(a.nodeId!==b.nodeId)throw new Error("STALE_REFERENCE: 输入目标已被替换");
   if(!sameBasis(a.basis,b.basis) || ["x","y","width","height"].some(k=>Math.abs(a[k]-b[k])>0.5))
     throw new Error("TARGET_MOVED: 目标位置未稳定");
 }
@@ -127,9 +131,19 @@ async function dispatchTrusted(ctx,token,ax) {
   if(cmd.selector && (typeof cmd.selector!=="string" || cmd.selector.length>512))throw new Error("INVALID_SELECTOR");
   const options={action:cmd.action,selector:ax?.selector || cmd.selector,root:ax?undefined:cmd.root,
     point:coords?.point,expectedBasis:coords?.basis,editor:cmd.editor};
-  const first=await inspect(ctx,{...options,phase:"scroll"});
-  await inputPause(55);
-  const current=await inspect(ctx,options);stable(first,current);
+  // Only wait before any input. A debugger infobar may animate the viewport height; do not relax
+  // coordinates, scroll, target identity or the final stability checks after the first mouse event.
+  let first=await inspect(ctx,{...options,phase:"scroll"}),current;
+  const settleUntil=Date.now()+650;
+  const attachedUntil=ctx.tab.active && !coords?Math.min(settleUntil,(token.attachedAt || 0)+240):0;
+  for(;;){
+    await inputPause(55);current=await inspect(ctx,options);
+    const resized=!coords && first.nodeId===current.nodeId && first.basis.height!==current.basis.height &&
+      sameBasis({...first.basis,height:current.basis.height},current.basis);
+    if(!resized || Date.now()>=settleUntil)stable(first,current);
+    if(!resized && Date.now()>=attachedUntil)break;
+    first=current;
+  }
   if(ax)await confirmAX(ctx,token,ax);
   const again=async()=>{
     const last=await inspect(ctx,options);stable(current,last);

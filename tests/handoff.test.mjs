@@ -75,3 +75,17 @@ test("an editable region or uninspected child document makes an otherwise quiet 
   ctx.document.getElementsByTagName=()=>[{shadowRoot:{}}];
   assert.equal(ctx.handoffProbe().adopted,true);
 });
+
+// Automatic cleanup of a successful search is allowed only while the original document is untouched.
+test("search cleanup never removes a focused, pinned, navigating or replaced result",async()=>{
+  const w=await pages(),id=w.tab.id,params={expectedGeneration:w.ctx.tabGeneration(id),expectedUrl:w.tab.url};
+  for(const changed of [{active:true},{pinned:true},{pendingUrl:"https://other.example/"}]){
+    Object.assign(w.tab,changed);
+    await assert.rejects(w.command("close",params),/STALE_PAGE/);
+    for(const key of Object.keys(changed))delete w.tab[key];
+  }
+  w.events.update[0](id,{status:"loading"});
+  await assert.rejects(w.command("close",params),/STALE_PAGE/);assert.equal(w.closed.length,0);
+  // An explicit close by its owner is unaffected.
+  assert.equal((await w.command("close")).closed,id);
+});

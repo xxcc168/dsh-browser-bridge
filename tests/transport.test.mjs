@@ -32,6 +32,10 @@ async function attach() {
       const snapshot=()=>({tab:l.tabId===404?null:{id:l.tabId,url:"https://fixture.test/",title:"Fixture",generation:"fixture-generation-"+l.tabId},
         control:localControls.get(l.tabId) || null,blocked:!!blocked.get(l.tabId)?.has(l.owner),running:running.has(l.tabId)?1:0,
         dialog:{observation:"monitoring",known:true,active:nativeDialogs.get(l.tabId) || null}});
+      // Browser-generated prose must not be shortened to the first capital letter.
+      if(message.action==="inspect" && l.tabId===751){
+        sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:false,error:"No tab with id: 751"}));return;
+      }
       if(message.action==="inspect") {
         sock.send(JSON.stringify({type:"controlAck",id:message.id,ok:true,snapshot:snapshot()}));return;
       }
@@ -60,6 +64,11 @@ async function attach() {
     }
     if(message.type!=="command")return;
     const c=message.command;calls.push(c);
+    if(c.selector==="#lost-document" || c.selector==="#plain-failure" || c.selector==="#coded-error"){
+      const error=c.selector==="#lost-document"?"No document with id old in tab with id 752":
+        c.selector==="#coded-error"?"SAMPLE_42: specific reason":"Failed to inject the script";
+      sock.send(JSON.stringify({type:"response",id:message.id,ok:false,error}));return;
+    }
     if(c.action==="finish"){
       const pages=c.targets.map(t=>({tabId:t.tabId,disposition:"kept",reason:"preserve_default",released:true}));
       sock.send(JSON.stringify({type:"response",id:message.id,ok:true,data:{pages,closed:0,state:"finished"}}));return;
@@ -403,6 +412,26 @@ test("an old finish receipt cannot remove a replacement lease from the adapter's
     assert.equal(client.claims.get(key)?.sessionId,next.data.sessionId);
     assert.equal(localControls.get(85)?.id,next.data.sessionId);
   }finally{await client.releaseControls();client.close();}
+});
+
+// Exercise real WebSocket response and control ACK handling, including HTTP error serialization.
+for(const [selector,expected] of [["#lost-document","STALE_DOCUMENT"],["#plain-failure","EXTENSION_ERROR"],["#coded-error","SAMPLE_42"]])
+test("extension error codes preserve complete identifiers: "+selector,async()=>{
+  const r=await api("/api/tabs/752/wait",{selector,timeout:120});
+  assert.equal(r.data.code,expected);
+});
+// A lost write receipt may correspond to an action that already happened. Querying it cannot repeat the click.
+test("a write to a lost document stays unknown and never replays the command",async()=>{
+  const path="/api/tabs/753/click",body={selector:"#lost-document"},headers={"X-DSH-Request-Id":"stale-write-receipt"};
+  const count=()=>calls.filter(c=>c.tabId===753&&c.action==="click").length;
+  const result=await api(path,body,headers);
+  assert.equal(result.data.code,"STALE_DOCUMENT");assert.equal(result.data.state,"unknown");
+  assert.equal((await api("/api/requests/stale-write-receipt")).data.state,"unknown");
+  await api(path,body,headers);assert.equal(count(),1);
+});
+test("control acknowledgment errors never return a single initial",async()=>{
+  const r=await api("/api/sessions",{action:"status",tabId:751});
+  assert.equal(r.data.code,"CONTROL_SYNC_FAILED");
 });
 
 test("old extension and disconnected transport report non-writable diagnostic state",async()=>{

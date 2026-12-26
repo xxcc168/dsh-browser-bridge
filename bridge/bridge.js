@@ -6,6 +6,7 @@ const {WebSocketServer} = require("ws");
 const {ControlManager}=require("./control-manager.cjs");
 const {acceptImagePart,finishImage}=require("./image-transfer.cjs");
 const {WriteQueue}=require("./write-queue.cjs");
+const {extensionCode,codedError}=require("./errors.cjs");
 const {capabilities,requirements}=require("./features.cjs");
 const {controlPolicy}=require("../tools.manifest.json");
 const PORT = Number(process.env.DSH_BRIDGE_PORT || 8765);
@@ -28,7 +29,7 @@ const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","li
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
 const log=(...args)=>console.log(new Date().toISOString(),"[bridge]",...args);
-const error=(code,message,statusCode=400,definitive=true)=>Object.assign(new Error(code+": "+message),{code,statusCode,definitive});
+const error=(code,message,statusCode=400,definitive=true)=>codedError(code,message,{statusCode,definitive});
 const disconnected=()=>error("EXTENSION_DISCONNECTED","扩展断开；已发送动作结果未知",503,false);
 function healthy() {return !!(extSocket?.readyState===1 && Date.now()-lastPongAt<45000);}
 function cleanup() {
@@ -78,7 +79,7 @@ wss.on("connection",sock=>{
       const p=controlRequests.get(msg.id);if(!p || p.socket!==sock)return;
       controlRequests.delete(msg.id);clearTimeout(p.timer);
       if(sock!==extSocket)return p.reject(disconnected());
-      const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "CONTROL_SYNC_FAILED";
+      const code=extensionCode(msg.error,"CONTROL_SYNC_FAILED");
       msg.ok===false?p.reject(error(code,msg.error || "扩展拒绝控制同步",409)):p.resolve({...msg,connectionGeneration:p.generation});
     } else if(sock===extSocket && msg.type==="controlDrained") {
       controls.drained(msg.tabId,msg.leaseId);
@@ -103,9 +104,9 @@ wss.on("connection",sock=>{
         }catch(error){request.finish(error);}
       }
       else {
-        const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
+        const code=extensionCode(msg.error,"EXTENSION_ERROR");
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
-        const uncertain=WRITE_ACTIONS.has(request.action) && (["ACTION_UNCONFIRMED","FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
+        const uncertain=WRITE_ACTIONS.has(request.action) && (["STALE_DOCUMENT","ACTION_UNCONFIRMED","FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
           (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
         request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }

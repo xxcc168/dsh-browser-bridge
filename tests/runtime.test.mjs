@@ -174,3 +174,117 @@ test("raw CLI cannot silently downgrade trusted input or background capture on a
     assert.ok(requested.every(p=>p==="/api/status"));
   }finally{client.close();}
 });
+
+// Reproduce verification pages and a document disappearing mid-wait without making public network calls.
+function searchPage(engine,tab,waitError){
+  const client=new BridgeClient({autoStart:false}),requests=[];
+  const control={sessionId:"search-lease",tabId:94};
+  const state={...control,canRead:true,canWrite:true,tab:{id:94,status:"complete",generation:"fresh",...tab}};
+  client.request=async(method,path,body)=>{
+    requests.push({method,path,body});
+    if(path==="/api/tabs")return {id:94,url:body.url,status:"loading",control};
+    if(path==="/api/sessions")return state;
+    if(method==="DELETE")return {closed:94};
+    if(path.endsWith("/wait")){
+      const err=waitError?.(requests.filter(r=>r.path.endsWith("/wait")).length);
+      if(err)throw err;
+      return {found:true,documentId:"fresh"};
+    }
+    if(path.includes("/extract?"))return {documentId:"fresh",items:tab.title==="Results"?[{text:"Real result",href:"https://result.test/"}]:[]};
+    throw Error("unexpected operation "+path);
+  };
+  const run=()=>client.search({engine,query:"fixture"},{owner:"test-task",deadline:Date.now()+2500});
+  return {client,run,requests,state,close:()=>client.close()};
+}
+for(const [engine,tab] of [
+  ["baidu",{url:"https://bioc-static.cdn.bcebos.com/verification/?sample=DO_NOT_RETURN",title:"百度安全验证"}],
+  ["google",{url:"https://www.google.com/sorry/index?continue=DO_NOT_RETURN",title:"Google"}]
+])test("verification page requires a person and preserves exactly one search tab: "+engine,async()=>{
+  const s=searchPage(engine,tab,()=>Object.assign(Error("wait timed out"),{code:"WAIT_TIMEOUT"}));
+  try{
+    await assert.rejects(s.run(),err=>{
+      assert.equal(err.code,"SEARCH_VERIFICATION_REQUIRED");
+      assert.equal(err.details.tabId,94);assert.equal(err.details.preserved,true);
+      assert.equal(err.details.engine,engine);assert.doesNotMatch(JSON.stringify(err.details),/DO_NOT_RETURN/);return true;
+    });
+    assert.equal(s.requests.filter(r=>r.path==="/api/tabs").length,1);
+    assert.equal(s.requests.filter(r=>r.method==="DELETE").length,0);
+  }finally{s.close();}
+});
+test("search follows a replaced document using read-only operations on the original tab",async()=>{
+  const s=searchPage("google",{url:"https://www.google.com/search?q=fixture",title:"Results"},
+    n=>n===1?Object.assign(Error("No document with id old in tab with id 94"),{code:"STALE_DOCUMENT"}):null);
+  try{
+    const answer=await s.run();assert.equal(answer.data.results[0].url,"https://result.test/");
+    assert.equal(s.requests.filter(r=>r.path==="/api/tabs").length,1);
+    assert.equal(s.requests.filter(r=>r.method==="DELETE").length,1);
+  }finally{s.close();}
+});
+
+// A retained tab is explicit, read-only and still bound to the same task. No new searches or closes.
+test("search resume reads from the controlled result page only, even across CLI processes",async()=>{
+  const client=new BridgeClient({autoStart:false,namespace:"cli"}),calls=[];
+  const state={sessionId:"s",canRead:true,tab:{url:"https://www.baidu.com/s?wd=hello+world",status:"complete",title:"Results"}};
+  client.request=async(method,path,body,options)=>{
+    calls.push([method,path]);
+    if(path==="/api/sessions"){assert.equal(body.action,"status");return state;}
+    assert.equal(options.sessionId,"s");
+    if(path.endsWith("/wait"))return {found:true,documentId:"page"};
+    if(path.includes("/extract?"))return {documentId:"page",items:[{text:"Verified",href:"https://example.org/"}]};
+    throw Error("Unexpected navigation");
+  };
+  const resume=()=>client.search({engine:"baidu",query:"hello world",resumeTabId:19},{owner:"task",deadline:Date.now()+2500});
+  try{
+    const data=(await resume()).data;
+    assert.equal(data.results[0].title,"Verified");assert.equal(data.preserved,true);
+    assert.ok(calls.every(([method,path])=>method!=="DELETE"&&path!=="/api/tabs"));
+    state.tab.url="https://www.baidu.com/s?wd=other";await assert.rejects(resume(),{code:"SEARCH_CONTEXT_CHANGED"});
+    state.tab.url="https://www.baidu.com.example.org/s?wd=hello+world";await assert.rejects(resume(),{code:"SEARCH_CONTEXT_CHANGED"});
+    state.canRead=false;state.reason="TAB_OCCUPIED";await assert.rejects(resume(),{code:"TAB_OCCUPIED"});
+  }finally{client.close();}
+});
+
+// On a slow first load the dialog observer can time out before any document commits.
+// A late positive readiness probe must unblock reads without touching the DOM while it is pending.
+test("search polls a slow first navigation with a suspected blocker and never probes its DOM early",async()=>{
+  const s=searchPage("bing",{url:"https://www.bing.com/search?q=fixture",title:"Results"});
+  const request=s.client.request;let checks=0;
+  s.client.request=async(...args)=>{
+    if(args[1]==="/api/sessions"&&++checks===1)
+      return {...s.state,pageBlocked:true,tab:{...s.state.tab,url:"",status:"loading"}};
+    if(args[1].endsWith("/wait"))assert.ok(checks>=2);
+    return request(...args);
+  };
+  try{assert.equal((await s.run()).data.results.length,1);}finally{s.close();}
+});
+
+// An empty page, continuous navigation and a user stop require different recoveries, all without a new tab.
+test("a real empty search is not a verification signal or a reason to close the tab",async()=>{
+  const s=searchPage("google",{url:"https://www.google.com/search?q=fixture",title:"安全验证 - Google 搜索"},
+    ()=>Object.assign(Error("No heading"),{code:"WAIT_TIMEOUT"}));
+  try{
+    await assert.rejects(s.run(),e=>e.code==="SEARCH_EMPTY"&&e.details.preserved&&!e.details.requiresUserAction);
+    assert.equal(s.requests.filter(r=>r.method==="DELETE").length,0);
+  }finally{s.close();}
+});
+test("rapid document replacement has a bounded read budget and never replays navigation",async()=>{
+  const s=searchPage("bing",{url:"https://www.bing.com/search?q=fixture",title:"Results"},
+    ()=>Object.assign(Error("Replaced"),{code:"STALE_DOCUMENT"}));
+  try{
+    await assert.rejects(s.run(),{code:"SEARCH_NAVIGATION_TIMEOUT"});
+    assert.equal(s.requests.filter(r=>r.path.endsWith("/wait")).length,4);
+    assert.equal(s.requests.filter(r=>r.path==="/api/tabs").length,1);
+    assert.equal(s.requests.filter(r=>r.method==="DELETE").length,0);
+  }finally{s.close();}
+});
+test("search stops when the user revokes control during a stale read",async()=>{
+  const s=searchPage("bing",{url:"https://www.bing.com/search?q=fixture",title:"Results"},()=>{
+    Object.assign(s.state,{canRead:false,reason:"CONTROL_STOPPED"});
+    return Object.assign(Error("Replaced"),{code:"STALE_DOCUMENT"});
+  });
+  try{
+    await assert.rejects(s.run(),{code:"CONTROL_STOPPED"});
+    assert.equal(s.requests.filter(r=>r.path.endsWith("/wait")).length,1);
+    assert.equal(s.requests.filter(r=>r.method==="DELETE").length,0);
+  }finally{s.close();}
+});

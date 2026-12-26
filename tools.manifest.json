@@ -993,7 +993,7 @@
     {
       "name": "browser_search",
       "title": "浏览器搜索",
-      "description": "浏览器搜索；失败保留页面和 tabId",
+      "description": "浏览器搜索。遇到访问验证时保留原标签并提示人工操作。完成后可带原关键词、引擎和 resumeTabId 续读，不重新搜索或关闭该页。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1015,6 +1015,12 @@
             "minimum": 1,
             "maximum": 20,
             "description": "默认 8"
+          },
+          "resumeTabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "人工验证后续读原搜索标签的 ID。必须由同一任务持有控制权，关键词和引擎须与当前结果页一致。"
           },
           "agentId": {
             "type": "string",

@@ -19,7 +19,12 @@
 | WINDOW_SCOPE_MISMATCH | 目标不在本任务已绑定的窗口；用同一身份列出绑定窗口内的标签，不改身份重试 |
 | WINDOW_SCOPE_CLOSED | 原窗口已关闭；开页不会回退到当前窗口。需要不同窗口时先与用户确认 |
 | WINDOW_SCOPE_STORAGE_FAILED | 扩展未能持久保存首次窗口，不确认控制；若为新开标签，请核对返回的标签号和请求状态，不重放开页 |
-| SEARCH_NAVIGATION_TIMEOUT | 新搜索标签的首个页面迟迟未就绪；保留该标签，按返回的标签号和会话状态核验，不自动重开 |
+| SEARCH_NAVIGATION_TIMEOUT | 首次导航迟缓或搜索页连续切换。检查保留的原标签及会话状态 |
+| SEARCH_VERIFICATION_REQUIRED | 搜索引擎要求用户验证。保留页面，等待人工操作后再显式续读 |
+| SEARCH_CONTEXT_CHANGED | 续读页与请求的引擎或关键词不符。检查原标签，不自动重新发起搜索 |
+| SEARCH_EMPTY | 页面已就绪，未发现可用的结果链接。按原标签核对页面结构和提示 |
+| STALE_DOCUMENT | 目标文档已被替换。写入结果可能未知，先查询原请求及页面状态 |
+| CAPTURE_UNAVAILABLE | 前台页面仍不可见或图像读回失败。恢复窗口可见性，或明确选择已授权的后台截图 |
 | CONTROL_STOPPED | 用户已停止该任务；须由用户允许恢复，agent 不得绕过 |
 | CONTROL_STOPPING | 旧操作尚未结束或撤销尚未确认；等待实际 drain，不能仅按到期时间交接 |
 | SESSION_EXPIRED、CONTROL_REVOKED | 旧控制会话失效；先查询 session status，仅在允许时 ensure，不重放旧动作 |
@@ -123,3 +128,19 @@ GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn
 `POST /api/sessions` 新增 `action=keep`（指定 `tabId` 和 `sessionId`）及 `action=finish`（任务级，可附 `closeTemporary` 和 `keepTabIds`）。结束操作使用 `X-DSH-Request-Id`，逐页返回 `tabId`、本次交还的 `sessionId`、`disposition`、`reason` 和 `released`。新会话不会因重复收到旧回执而丢失续租。`TASK_FINISHING` 表示正在收尾，禁止插入新的控制申请。`GET /api/requests/:requestId` 返回 `timing`，含纳入控制、排队和扩展执行阶段。截图、节点、事件和下载记录不缓存原文。已交付的临时结果不可使用旧请求号再次领取。
 
 权限不足返回 `SITE_PERMISSION_REQUIRED`。`SITE_READ_ONLY` 和 `SITE_DENIED` 分别表示只读与拒绝。`DEBUGGER_STOPPED` 需用户恢复。`STALE_REFERENCE`、`STALE_COORDINATES`、`OBSERVATION_STALE` 应重新建立上下文。`VIEWPORT_UNCONFIRMED` 需核验尺寸，`INPUT_INTERRUPTED` 和 `FILE_PLACEMENT_UNCONFIRMED` 应先检查页面及业务系统，禁止重复写入。
+
+## 搜索与续读
+
+`browser_search` 由适配器组合已有接口完成。使用 `browser_status` 检查 `negotiatedCapabilities` 是否包含 `search-probe-v1`。这项能力用于检测动态验证提示、将标题与实际父链接关联，以及在回收搜索页时校验文档代次。仅核对三端的 2.0.0 版本号无法确认补丁已加载。
+
+- 初次搜索只新开一次标签。等待结果期间若切换文档，丢弃之前的片段，最多重新读取三次。检测到原生弹窗、控制撤销或用户停止就终止。初始探测暂时未回应时只轮询控制状态。
+- 识别出访问验证时返回 `SEARCH_VERIFICATION_REQUIRED`，`details` 中有 `tabId`、`engine`、`preserved`、`requiresUserAction` 和 `recovery.resumeTabId`。不传回验证页正文、跳转地址或验证令牌。`recovery.automaticRetryAllowed` 为 `false`。
+- 用户处理完验证后，在原任务内提交相同的 `query`、`engine` 和返回的 `resumeTabId`。以下是示例参数，标签号须换成当前值。
+
+```json
+{"engine":"bing","query":"Chromium GitHub","resumeTabId":123,"maxResults":3}
+```
+
+续读要求同一任务仍有读取权，且 HTTPS 主机、路径和原关键词匹配。它不申请占用、不导航、不关闭标签。成功时返回 `resumed=true`、`preserved=true` 和结果。搜索结果页已被其他任务接手时按 `TAB_OCCUPIED` 处理。
+
+首次搜索成功后只尝试回收本次创建的标签。具备新能力时，回收前还检查当前网址、页面代次、是否在前台、是否固定或正在导航。若清理未获确认，保留成功的结果并附上 `tabId` 和 `cleanup`，不得自动重放关闭操作。

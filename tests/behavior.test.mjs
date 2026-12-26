@@ -124,3 +124,24 @@ test("shared manifest validates nested batch data and numeric budgets",()=>{
   assert.throws(()=>validate(batch,{tabId:1,steps:[],timeout:-1}),/INVALID_ARGUMENT/);
   validate(batch,{tabId:1,steps:[{action:"check",selector:"#c",checked:true}]});
 });
+
+// Search-only probes must not misclassify result titles that discuss verification.
+test("search probe recognizes a visible verification interstitial without returning page text",async()=>{
+  const e=environment();
+  e.doc.body.innerText="我们的系统检测到您的计算机网络中存在异常流量。PRIVATE_MARKER";
+  const cmd={action:"wait",selector:"#search a h3",searchProbe:true,timeout:10};
+  await assert.rejects(e.run(cmd),err=>/SEARCH_VERIFICATION_REQUIRED/.test(err.message)&&!err.message.includes("PRIVATE_MARKER"));
+  e.doc.body.innerText="验证码 使用教程";e.nodes.set(cmd.selector,[new e.Element()]);
+  const result=await e.run(cmd);assert.equal(result.found,true);
+  e.nodes.clear();e.doc.body.innerText="请完成安全验证";
+  await assert.rejects(e.run({...cmd,searchProbe:undefined}),/WAIT_TIMEOUT/);
+});
+
+// Google anchors may contain source attribution alongside the heading. Match the actual parent, never a text guess.
+test("only a search heading uses its enclosing anchor when the visible labels differ",async()=>{
+  const e=environment(),selector="div#search a h3";
+  e.nodes.set(selector,[new e.Element("H3",{innerText:"Result",closest:key=>key==="a[href]"?{href:"https://example.org/item"}:null})]);
+  const command={action:"extract",selector};
+  assert.equal((await e.run(command)).items[0].href,"");
+  assert.equal((await e.run({...command,searchProbe:"heading"})).items[0].href,"https://example.org/item");
+});

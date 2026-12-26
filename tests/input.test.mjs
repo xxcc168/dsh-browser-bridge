@@ -96,3 +96,42 @@ test("a drag with a failed endpoint condition cannot claim success",async()=>{
     verifyAttribute:"data-x",expectedValue:"40"}),/DRAG_MISMATCH/);
   assert.equal(w.mouse().filter(name=>name==="mouseReleased").length,1);
 });
+
+// A Chromium debugger notification can resize the viewport immediately after attach, before any button is pressed.
+test("trusted click waits for an initial viewport transition without replaying the press",async()=>{
+  const w=await inputPage(),original=w.chrome.scripting.executeScript;
+  let samples=0;
+  w.chrome.scripting.executeScript=async options=>{
+    if(options.func.name==="inspectInput" && ++samples===2)w.page.height-=44;
+    return original(options);
+  };
+  const r=await w.command("click",{selector:"#run",mode:"trusted"});
+  assert.equal(r.clicked,true);assert.ok(samples>=3);
+  assert.equal(w.mouse().filter(t=>t==="mousePressed").length,1);
+  assert.equal(w.mouse().filter(t=>t==="mouseReleased").length,1);
+});
+
+// The settling window applies only to a resizing viewport, not to a moving target, replacement or stale coordinates.
+test("trusted clicks reject independent movement and replacement during viewport settling",async()=>{
+  for(const replace of [false,true]){
+    const w=await inputPage(),original=w.chrome.scripting.executeScript;let n=0;
+    w.chrome.scripting.executeScript=async options=>{
+      if(options.func.name!=="inspectInput")return original(options);
+      if(++n===2){if(replace)w.page.height-=44;else w.page.x+=40;}
+      const list=await original(options);list[0].result.nodeId=replace?n:1;return list;
+    };
+    await assert.rejects(w.command("click",{mode:"trusted",selector:"#run"}),/STALE_REFERENCE|TARGET_MOVED/);
+    assert.deepEqual(w.mouse(),[]);
+  }
+});
+
+// A height change that never settles is not permission to pick a new target or replay any event.
+test("a continuously changing viewport declines the click before pointer dispatch",async()=>{
+  const w=await inputPage(),run=w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript=async opts=>{
+    if(opts.func.name==="inspectInput")w.page.height--;
+    return run(opts);
+  };
+  await assert.rejects(w.command("click",{selector:"#run",mode:"trusted"}),/TARGET_MOVED/);
+  assert.deepEqual(w.mouse(),[]);
+});

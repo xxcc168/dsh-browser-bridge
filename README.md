@@ -114,7 +114,7 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 | `browser_wait` | 等待元素状态；超时是错误，不滚动页面 | 读取 |
 | `browser_eval` | 执行页面 JS 表达式（等待 Promise）；受 CSP 限制，按写操作串行 | 串行写操作 |
 | `browser_screenshot` | 默认激活标签，也可显式选择后台、整页和区域模式 | 串行写操作 |
-| `browser_search` | 浏览器搜索；失败保留页面和 tabId | 串行写操作 |
+| `browser_search` | 浏览器搜索。需要人工验证时保留原页，支持按原关键词和 `resumeTabId` 续读 | 串行写操作 |
 | `browser_scroll` | 滚动页面或指定容器 | 串行写操作 |
 | `browser_check` | 幂等设置复选框或单选框状态 | 串行写操作 |
 | `browser_select` | 精确选择原生下拉选项 | 串行写操作 |
@@ -148,6 +148,10 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 当前启用与故障处置见 [运维说明](docs/runbook.md#原生弹窗启用与权限故障)，历史修订和验证记录见 [CHANGELOG](CHANGELOG.md)。
 
 ## 输出和恢复
+
+遇到 `SEARCH_VERIFICATION_REQUIRED` 时让用户在 `details.tabId` 对应的原页自行处理。完成后由同一任务再次调用 `browser_search`，保留原 `engine` 和 `query`，把该标签号作为 `resumeTabId` 传入。续读只读取当前结果，保留页面。控制已失效时先查看 `browser_session_status`。具体错误和版本要求见[搜索与续读](docs/bridge-api.md#搜索与续读)。
+
+前台截图会等待页面转为可见。收到 `CAPTURE_UNAVAILABLE` 时先检查窗口状态，已获站点授权时也可明确选择 `mode=background`。工具不会自行切换截图方式。可信输入只在首次派发前等待浏览器提示条引起的视口高度变化，目标被替换或移动时仍需重新定位。
 
 - 正文默认 8000 字符，不默认传输 HTML；offset/nextOffset 支持续读。
 - extract 的 max 为字段序列化总预算，默认 8000；默认最多 20 项，返回 totalCount、returnedCount、truncated、nextOffset。单项 textTruncated 可改用 browser_read 的精确 selector/offset 续读。

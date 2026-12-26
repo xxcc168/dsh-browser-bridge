@@ -56,7 +56,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void Promise.all([controlReady,siteReady,debugReady,viewportReady]).then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1",...[...featureGroups.values()].map(group=>group.capability)],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1",...[...featureGroups.values()].map(group=>group.capability)],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);
@@ -152,6 +152,48 @@ function tabInfo(t) {
     active:!!t.active,pinned:!!t.pinned,status:t.status || "",dialog:{observation:state.observation,known:state.known,blocked:state.blocked,
       active:state.active?{type:state.active.type,blank:state.active.blank}:null}};
 }
+// A tab can already be active while Chromium still has its renderer hidden. Probe visibility,
+// never retry captureVisibleTab itself or switch to enhanced mode without a site permission.
+function foregroundVisibility(){return document.visibilityState==="visible";}
+async function captureForeground(tab,cmd){
+  const tabId=tab.id,epoch=tabGeneration(tabId);
+  const check=()=>{
+    ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
+    if(cmd.deadline && Date.now()>=cmd.deadline)throw new Error("DEADLINE_EXCEEDED: 截图已过期");
+    if(epoch!==tabGeneration(tabId))throw new Error("STALE_PAGE: 截图页面已变化");
+    checkSite(tabId,tab.url,false);
+  };
+  const confirm=async()=>{
+    const [active]=await chrome.tabs.query({windowId:tab.windowId,active:true});
+    if(active?.id!==tabId || active.url!==tab.url || (active.pendingUrl && active.pendingUrl!==tab.url))
+      throw new Error("FOCUS_CHANGED: 截图目标已变化");
+    check();
+  };
+  const unavailable=()=>new Error("CAPTURE_UNAVAILABLE: 请将浏览器窗口恢复到可见状态，或经站点授权后指定 mode=background");
+  check();await chrome.tabs.update(tabId,{active:true});check();
+  await chrome.windows.update(tab.windowId,{focused:true});
+  if(/^https?:\/\//i.test(tab.url)){
+    const until=Date.now()+1800;
+    for(;;){
+      await confirm();assertNativeDialogClear(tabId);
+      const [view]=await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},func:foregroundVisibility});
+      if(view?.result===true)break;
+      if(Date.now()>=until)throw unavailable();
+      await new Promise(done=>setTimeout(done,80));
+    }
+    // Let the compositor present the now-visible document before we consume the single screenshot.
+    await new Promise(done=>setTimeout(done,70));
+  }else{
+    // Special pages may not allow script injection. Preserve the original foreground-only flow.
+    await new Promise(done=>setTimeout(done,400));
+  }
+  await checkCaptureOrigins(tabId);await confirm();
+  let dataUrl;
+  try{dataUrl=await chrome.tabs.captureVisibleTab(tab.windowId,{format:"png"});}
+  catch(err){if(/image readback failed|view is invisible/i.test(err.message))throw unavailable();throw err;}
+  await confirm();
+  return {tabId,url:tab.url,dataUrl};
+}
 async function runCommand(cmd,marked=false) {
   await siteReady;
   if (cmd.action === "ping") return {pong:Date.now()};
@@ -221,7 +263,12 @@ async function runCommand(cmd,marked=false) {
   if (cmd.expectedUrl && ["navigate","close","activate","screenshot"].includes(cmd.action)) {
     if (tab.url !== cmd.expectedUrl) throw new Error("STALE_PAGE: URL 已变化");
   }
-  if (cmd.action === "close") { await chrome.tabs.remove(tabId); return {closed:tabId}; }
+  if (cmd.action === "close") {
+    // A queued internal search cleanup must not close a replacement document or an adopted foreground tab.
+    if(cmd.expectedGeneration!==undefined && (tabGeneration(tabId)!==cmd.expectedGeneration || tab.active || tab.pinned || tab.pendingUrl))
+      throw new Error("STALE_PAGE: 搜索页已变化或被接手，保留标签");
+    await chrome.tabs.remove(tabId);return {closed:tabId};
+  }
   if (cmd.action === "navigate") return {...tabInfo(await chrome.tabs.update(tabId,{url:String(cmd.url)})),navigationRequested:true};
   if (cmd.action === "activate") {
     // Return the acknowledged update so agents never mistake successful activation for an inactive tab.
@@ -235,19 +282,7 @@ async function runCommand(cmd,marked=false) {
     return {frames:found.map(r=>protectTabInfo({id:tabId,url:r.result?.url})?{frameId:r.frameId,restricted:true}:
       {frameId:r.frameId,documentId:r.documentId,...r.result})};
   }
-  if (cmd.action === "screenshot") {
-    await chrome.tabs.update(tabId,{active:true}); await chrome.windows.update(tab.windowId,{focused:true});
-    await new Promise(r=>setTimeout(r,400));
-    ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
-    const active = await chrome.tabs.query({windowId:tab.windowId,active:true});
-    if (active[0]?.id !== tabId) throw new Error("FOCUS_CHANGED: 截图前活动标签已变化");
-    checkSite(tabId,active[0].url,false);
-    const dataUrl=await chrome.tabs.captureVisibleTab(tab.windowId,{format:"png"});
-    const after=(await chrome.tabs.query({windowId:tab.windowId,active:true}))[0];
-    if(after?.id!==tabId || after.url!==tab.url)throw new Error("FOCUS_CHANGED: 截图期间目标已变化");
-    ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
-    return {tabId,url:tab.url,dataUrl};
-  }
+  if (cmd.action === "screenshot")return captureForeground(tab,cmd);
   assertNativeDialogClear(tabId);
   let target = cmd.documentId ? {tabId,documentIds:[cmd.documentId]} : {tabId,frameIds:[cmd.frameId ?? 0]};
   const probe=await chrome.scripting.executeScript({target,func:()=>({url:location.href})});
@@ -387,8 +422,10 @@ async function pageAction(cmd,serializeErrors=false) {
       for (const el of all.slice(offset,offset+limit)) {
         const raw=textOf(el), available=budget-used;
         if (available<256) break;
+        // Search result anchors can contain a source label and a heading with a different accessible name.
+        const anchor=cmd.searchProbe==="heading" && el.tagName==="H3"?el.closest("a[href]"):el;
         const item={tag:el.tagName,id:(el.id || "").slice(0,128),className:String(el.className || "").slice(0,128),
-          href:(el.href || "").slice(0,1024),text:"",
+          href:(anchor?.href || "").slice(0,1024),text:"",
           ...(el.value!==undefined?{value:String(el.value).slice(0,500)}:{}),
           ...(typeof el.checked==="boolean"?{checked:el.checked}:{}),
           visible:visible(el),enabled:enabled(el)};
@@ -416,6 +453,15 @@ async function pageAction(cmd,serializeErrors=false) {
         const match=items.some(e=>(state==="attached" || (visible(e) && (state!=="enabled" || enabled(e)))) &&
           (cmd.contains===undefined || textOf(e).includes(cmd.contains)));
         const done=state==="detached" ? items.length===0 : state==="hidden" ? !items.some(visible) : match;
+        if(cmd.searchProbe===true){
+          // Only report a verification signal. Never serialize the challenge text or interact with its controls.
+          const gate="form#captcha-form,#b_captcha,#b_captcha_provider,.b_captcha,.verify-wrap,#vcode-dialog,.geetest_panel";
+          const shown=[...document.querySelectorAll(gate)].some(visible);
+          const lead=!done?(document.body?.innerText || "").trim().slice(0,600):"";
+          if(shown || /^(?:百度安全验证|安全验证|请完成(?:下方|以下)?(?:安全|人机)?验证|请进行安全验证|验证您是真人|verify (?:that )?you are (?:a )?human)\s*[。.：:！!\n]?/i.test(lead) ||
+              /我们的系统检测到.{0,35}异常流量|our systems have detected unusual traffic|为了确认本次访问为正常用户行为/i.test(lead))
+            fail("SEARCH_VERIFICATION_REQUIRED","搜索页需要人工验证");
+        }
         if (done) return {found:true,state,selector:cmd.selector,elapsedMs:Date.now()-start};
         if (Date.now()-start>=timeout || (cmd.deadline && Date.now()>=cmd.deadline)) fail("WAIT_TIMEOUT",cmd.selector);
         await new Promise(r=>setTimeout(r,100));

@@ -24,7 +24,8 @@ test("image reassembly rejects another lease, missing chunks, order errors, corr
 async function capturePage() {
   const w=await worker(),calls=[];
   const metrics={width:800,height:600,scrollX:0,scrollY:0,dpr:1,scale:1,offsetX:0,offsetY:0,contentWidth:800,contentHeight:1800};
-  w.chrome.scripting.executeScript=async({func})=>[{frameId:0,documentId:"document-A",result:func.name==="pageMetrics"?{...metrics}:{url:w.tab.url}}];
+  w.chrome.scripting.executeScript=async({func})=>[{frameId:0,documentId:"document-A",// The foreground compositor test page is already visible unless a test explicitly hides it.
+    result:func.name==="foregroundVisibility"?true:func.name==="pageMetrics"?{...metrics}:{url:w.tab.url}}];
   w.chrome.debugger.sendCommand=async(target,method,p)=>{
     calls.push({method,p});
     if(method==="Emulation.setDeviceMetricsOverride")Object.assign(metrics,{width:p.width,height:p.height,dpr:p.deviceScaleFactor});
@@ -139,4 +140,37 @@ test("a worker restart requires a new measurement before trusting a previous vie
   assert.equal(actual.recoveryRequired,false);
   assert.equal((await fresh.chrome.storage.session.get({})).dshViewportRecovery.length,0);
   assert.equal((await fresh.chrome.storage.local.get({})).dshViewportRecovery.length,0);
+});
+
+// A browser can acknowledge activation before the renderer becomes visible. Never replay the actual capture.
+async function foregroundPage(){
+  const w=await worker(),probe={checks:0,shots:0,activations:0};
+  w.chrome.tabs.update=async()=>{probe.activations++;return w.tab;};
+  w.chrome.windows={update:async()=>({focused:true})};
+  w.chrome.scripting.executeScript=async({func})=>[{
+    frameId:0,documentId:"doc",result:func.name==="foregroundVisibility"?++probe.checks>1:{url:w.tab.url}
+  }];
+  w.chrome.tabs.captureVisibleTab=async()=>{probe.shots++;if(probe.checks<2)throw Error("Failed to capture tab: image readback failed");return "data:image/png;base64,"+png;};
+  await w.control();return {...w,probe};
+}
+test("foreground capture waits for visibility and captures exactly once",async()=>{
+  const w=await foregroundPage();const r=await w.command("screenshot");
+  assert.ok(r.dataUrl.endsWith(png));assert.equal(w.probe.activations,1);assert.equal(w.probe.shots,1);
+});
+test("foreground capture stops on focus change and never captures another tab",async()=>{
+  const w=await foregroundPage();w.chrome.tabs.query=async()=>[{...w.tab,id:77}];
+  await assert.rejects(w.command("screenshot"),/FOCUS_CHANGED/);assert.equal(w.probe.shots,0);
+});
+test("foreground readback errors are actionable and no screenshot is replayed",async()=>{
+  const w=await foregroundPage();
+  w.chrome.tabs.captureVisibleTab=async()=>{w.probe.shots++;throw Error("Failed to capture tab: image readback failed");};
+  await assert.rejects(w.command("screenshot"),/CAPTURE_UNAVAILABLE.*background/);assert.equal(w.probe.shots,1);
+});
+
+// A permanently hidden surface must not consume even one screenshot or implicitly request debugger access.
+test("a renderer that stays hidden returns a visible-window recovery without a capture",async()=>{
+  const w=await foregroundPage();
+  w.chrome.scripting.executeScript=async({func})=>[{frameId:0,documentId:"doc",result:func.name==="foregroundVisibility"?false:{url:w.tab.url}}];
+  await assert.rejects(w.command("screenshot"),/CAPTURE_UNAVAILABLE.*background/);
+  assert.equal(w.probe.shots,0);assert.equal(w.probe.activations,1);
 });

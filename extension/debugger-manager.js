@@ -63,7 +63,8 @@ async function acquireDebugger(tabId,purpose) {
       try {
         await chrome.debugger.attach({tabId},"1.3");
         if(debugTargets.get(tabId)!==target)throw new Error("DEBUGGER_DETACHED");
-        target.attached=true;
+        // A fresh attach can temporarily change the visible page height while Chrome displays its notification.
+        target.attached=true;target.attachedAt=Date.now();
         await persistDebugSessions();
         if(debugTargets.get(tabId)!==target || debugBlocked.has(tabId))throw new Error("DEBUGGER_DETACHED");
         debugFailures.delete(tabId);
@@ -76,7 +77,7 @@ async function acquireDebugger(tabId,purpose) {
         throw new Error("DEBUGGER_UNAVAILABLE: 无法附加，请检查权限、页面类型及开发者工具占用");
       }
     }
-    const token={tabId,purpose,generation:target.generation};target.tokens.add(token);
+    const token={tabId,purpose,generation:target.generation,attachedAt:target.attachedAt};target.tokens.add(token);
     return token;
   });
 }
