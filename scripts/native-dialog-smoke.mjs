@@ -10,6 +10,7 @@ import {once} from "node:events";
 import {verifyControlBanner} from "./control-banner-scenarios.mjs";
 import {verifySearchAndMovedTabs} from "./window-scope-scenarios.mjs";
 
+import {verifyEnhancements} from "./enhanced-scenarios.mjs";
 import {privatePipe,withPopup,verifySitePolicy} from "./extension-fixture.mjs";
 
 const root=fileURLToPath(new URL("..",import.meta.url));
@@ -151,6 +152,7 @@ try {
   // Verify trusted banner interactions on the same isolated fixture before opening native modals.
   const popup=fn=>withPopup({connection,worker,until},fn);
   const env={popup,workerEval,api,until,tabId,base,other,seed,connection,temporary};
+  await verifyEnhancements(env);
   await verifySitePolicy(env);
   await verifyControlBanner({...env,artifacts:join(temporary,"pictures")});
   for(const fixture of [

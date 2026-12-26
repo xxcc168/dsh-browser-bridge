@@ -14,7 +14,9 @@ function schema(s) {
   else if(s.type==="number" || s.type==="integer") {
     result=z.number();if(s.type==="integer")result=result.int();
     if(s.minimum!==undefined)result=result.min(s.minimum);if(s.maximum!==undefined)result=result.max(s.maximum);
-  } else result=z.string();
+  } else {
+    result=z.string();if(s.maxLength!==undefined)result=result.max(s.maxLength);
+  }
   return s.description?result.describe(s.description):result;
 }
 const client=new BridgeClient({log:message=>console.error("[browser-bridge]",message)});

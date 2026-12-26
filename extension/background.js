@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -126,6 +126,8 @@ async function handleMessage(sock, raw) {
       });
   }
   const response = await entry.promise;
+  // Keep the replay fence, never a second copy of a transient event stream.
+  if(msg.command.action==="events")entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 请按原观测游标读取"});
   // A response belongs to the socket that received its request, never a replacement socket.
   send(sock, {type:"response",id:msg.id,...response});
 }
@@ -138,7 +140,7 @@ function tabInfo(t) {
     active:!!t.active,pinned:!!t.pinned,status:t.status || "",dialog:{observation:state.observation,known:state.known,blocked:state.blocked,
       active:state.active?{type:state.active.type,blank:state.active.blank}:null}};
 }
-async function runCommand(cmd) {
+async function runCommand(cmd,marked=false) {
   await siteReady;
   if (cmd.action === "ping") return {pong:Date.now()};
   // Discovery is global only before this owner controls a tab. Listing never binds a task.
@@ -179,6 +181,10 @@ async function runCommand(cmd) {
   trackSite(tab);
   checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
   if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
+  // The marker is installed immediately before one authorized action. Never retry via a second path.
+  if(!marked && cmd.observationId && ["click","key","evaluate","wait"].includes(cmd.action))
+    return executeEnhanced(cmd,tab,{group:"observe",read:cmd.action==="wait",
+      run:ctx=>observedAction(ctx,()=>runCommand({...cmd,documentId:ctx.documentId},true))});
   if(feature)return executeEnhanced(cmd,tab,feature);
   // Native status/recovery never injects into the paused page.
   if(cmd.action==="dialog") {await nativeDialogReady;return {tabId,...nativeDialogSnapshot(tabId)};}

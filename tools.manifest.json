@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -433,6 +433,11 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
           }
         },
         "required": [
@@ -550,6 +555,11 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
           }
         },
         "required": [
@@ -618,6 +628,16 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
+          },
+          "actionId": {
+            "type": "string",
+            "maxLength": 145,
+            "description": "该次点击或按键结果中的 observation.actionId"
           }
         },
         "required": [
@@ -675,6 +695,11 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
           }
         },
         "required": [
@@ -1197,6 +1222,16 @@
                 "documentId": {
                   "type": "string",
                   "description": "执行前校验 documentId"
+                },
+                "observationId": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "当前任务和文档的观测标识"
+                },
+                "actionId": {
+                  "type": "string",
+                  "maxLength": 145,
+                  "description": "该次点击或按键结果中的 observation.actionId"
                 }
               },
               "required": [
@@ -1356,12 +1391,28 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "tabId": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "标签页 id"},
-          "sessionId": {"type": "string", "description": "当前任务的有效控制会话 id"},
-          "agentId": {"type": "string", "description": "稳定任务身份；不能冒用其他任务"},
-          "agentName": {"type": "string", "description": "任务展示名称"}
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
         },
-        "required": ["tabId"],
+        "required": [
+          "tabId"
+        ],
         "additionalProperties": false
       },
       "action": "dialog",
@@ -1376,15 +1427,42 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "tabId": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "标签页 id"},
-          "dialogId": {"type": "string", "description": "状态返回的最新原生弹窗 id，不能为空且最多 128 字符"},
-          "accept": {"type": "boolean", "description": "明确选择确认 true 或取消 false"},
-          "promptText": {"type": "string", "description": "prompt 的显式回复，最多 2000 字符，不适用于其他弹窗"},
-          "sessionId": {"type": "string", "description": "当前任务的有效控制会话 id"},
-          "agentId": {"type": "string", "description": "稳定任务身份；不能冒用其他任务"},
-          "agentName": {"type": "string", "description": "任务展示名称"}
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "dialogId": {
+            "type": "string",
+            "description": "状态返回的最新原生弹窗 id，不能为空且最多 128 字符"
+          },
+          "accept": {
+            "type": "boolean",
+            "description": "明确选择确认 true 或取消 false"
+          },
+          "promptText": {
+            "type": "string",
+            "description": "prompt 的显式回复，最多 2000 字符，不适用于其他弹窗"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
         },
-        "required": ["tabId", "dialogId", "accept"],
+        "required": [
+          "tabId",
+          "dialogId",
+          "accept"
+        ],
         "additionalProperties": false
       },
       "action": "dialoghandle",
@@ -1422,6 +1500,198 @@
       "action": null,
       "concurrencySafe": false,
       "sideEffects": "write",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_observe",
+      "title": "按标签启停脱敏观测",
+      "description": "仅观测当前文档顶层同站网络及控制台级别。需本站授权。关联操作需先提供准确 path 和 method，再将 observationId 交给一次点击或按键。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop"
+            ],
+            "description": "开始或停止观测，停止需提供原 observationId"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "network",
+                "console"
+              ],
+              "description": "类别"
+            },
+            "description": "默认网络和控制台",
+            "minItems": 1,
+            "maxItems": 2
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 300000,
+            "description": "最长观测时间，毫秒"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "准确请求路径，不含来源和查询串"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "DELETE",
+              "PATCH",
+              "HEAD",
+              "OPTIONS"
+            ],
+            "description": "筛选 HTTP 方法"
+          },
+          "resultSelector": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "唯一结果区域 CSS 选择器"
+          },
+          "successSelector": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "可见成功提示 CSS"
+          },
+          "errorSelector": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "可见失败提示 CSS"
+          },
+          "emptySelector": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "可见空结果提示 CSS"
+          },
+          "versionAttribute": {
+            "type": "string",
+            "maxLength": 65,
+            "description": "结果区的 data-* 版本属性"
+          },
+          "queryIdAttribute": {
+            "type": "string",
+            "maxLength": 65,
+            "description": "结果区的 data-* 查询编号属性"
+          },
+          "expectedQueryId": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "与查询编号属性配对的期望值"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "observe",
+      "concurrencySafe": false,
+      "sideEffects": "write",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_events",
+      "title": "读取事件与查询核验结论",
+      "description": "在写队列外按游标读取。提供 actionId 可区分动作、网络、请求归属、业务结果和页面刷新。超时或证据不足时不得换号重放。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "observationId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的观测标识"
+          },
+          "actionId": {
+            "type": "string",
+            "maxLength": 145,
+            "description": "该次点击或按键结果中的 observation.actionId"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "上次 cursor 或动作起点"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "description": "事件条数，默认 50"
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "最多等待毫秒数，默认不等待"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId",
+          "observationId"
+        ],
+        "additionalProperties": false
+      },
+      "action": "events",
+      "concurrencySafe": true,
+      "sideEffects": "read",
       "timeoutMs": 60000
     }
   ]

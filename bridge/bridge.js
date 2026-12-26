@@ -19,8 +19,8 @@ const pending=new Map(), records=new Map(), controlRequests=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle"]);
-const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe"]);
+const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
 const log=(...args)=>console.log(new Date().toISOString(),"[bridge]",...args);
@@ -168,7 +168,7 @@ async function sendCommand(action,params,ctx) {
     ctx.signal.addEventListener("abort",abort,{once:true});
     if(ctx.signal.aborted) return abort();
     try {
-      ctx.dispatched=true;if(ctx.record){ctx.record.state="dispatched";ctx.record.updatedAt=Date.now();}
+      ctx.dispatched=true;if(ctx.record){ctx.record.state="dispatched";ctx.record.dispatchedAt ??= Date.now();ctx.record.updatedAt=Date.now();}
       sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,
         leaseId:ctx.lease?.id,owner:ctx.owner,
         command:{...params,action,...(action==="open"?{provisionalId:ctx.openLeaseId ||= randomUUID(),agentName:ctx.ownerName,
@@ -288,10 +288,17 @@ async function describeFailure(code,tabId,owner,state,requestId) {
   }
   return recoveryDetails(code,tabId,owner,state,requestId,confirmation);
 }
+function timing(r) {
+  const at=["queued","dispatched"].includes(r.state)?Date.now():r.updatedAt;
+  return {stage:r.dispatchedAt?"extension":r.admittedAt?"queue":"control",
+    elapsedMs:at-r.createdAt,queueMs:r.admittedAt?(r.dispatchedAt || at)-r.admittedAt:null,
+    executionMs:r.dispatchedAt?at-r.dispatchedAt:null};
+}
 function publicRecord(r) {
+  // Action outcome and elapsed stages remain queryable without replaying the original browser operation.
   const result=r.result?.dataUrl?{tabId:r.result.tabId,imageAvailable:true}:r.result;
   const serialized=result===undefined?"":JSON.stringify(result);
-  return {requestId:r.id,state:r.state,createdAt:r.createdAt,updatedAt:r.updatedAt,deadline:r.deadline,
+  return {requestId:r.id,state:r.state,timing:timing(r),createdAt:r.createdAt,updatedAt:r.updatedAt,deadline:r.deadline,
     ...(r.state==="unknown"?recoveryDetails(r.code,r.tabId,r.owner,r.state,r.id):{}),
     ...(r.error?{error:r.error,code:r.code}:{}),
     ...(serialized.length>16000?{resultPreview:serialized.slice(0,16000),truncated:true}:{result})};
@@ -439,6 +446,7 @@ const server=http.createServer(async(req,res)=>{
     let record=records.get(requestId);
     if(record) {
       if(record.signature!==signature) throw error("REQUEST_ID_CONFLICT","同一请求 id 对应不同操作",409);
+      if(record.transient)throw error("RESULT_NOT_RETAINED","请按游标重新读取，原操作不得重放",409);
       await record.promise;
     } else {
       if(records.size>=1000) {
@@ -458,7 +466,7 @@ const server=http.createServer(async(req,res)=>{
       const timeout=setTimeout(()=>controller.abort(),Math.max(1,effectiveDeadline-Date.now()));
       const task=()=>action==="batch"?batch(params,ctx):perform(action,params,ctx);
       // A modal can suspend the FIFO head. Only its lease-bound, ID-checked explicit recovery bypasses it.
-      record.promise=Promise.resolve(lease?.ready).then(()=>WRITE_ACTIONS.has(action) && action!=="dialoghandle"?enqueueWrite(task,ctx):task())
+      record.promise=Promise.resolve(lease?.ready).then(()=>{record.admittedAt=Date.now();return WRITE_ACTIONS.has(action) && action!=="dialoghandle"?enqueueWrite(task,ctx):task();})
         .then(result=>{
           record.result=result;
           record.state=result?.ok===false?(result.state || "failed"):"succeeded";
@@ -474,11 +482,15 @@ const server=http.createServer(async(req,res)=>{
         });
       await record.promise;
     }
-    const data=record.error?{error:record.error,code:record.code,state:record.state,requestId,
+    const data=record.error?{error:record.error,code:record.code,state:record.state,requestId,timing:timing(record),
       ...await describeFailure(record.code,tabId,owner,record.state,requestId)}:
       Array.isArray(record.result)?record.result:{...record.result,requestId};
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
     res.setHeader("X-DSH-Request-Id",requestId);
+    // A journal is available only through an active same-document lease in the worker.
+    if(action==="events" && !record.error) {
+      record.transient=true;record.result={retained:false,cursor:data.cursor};
+    }
     sendJson(res,record.httpStatus || 200,data);
   } catch(err) {sendJson(res,err.statusCode || 500,{error:err.message,code:err.code || "BRIDGE_ERROR",
     ...await describeFailure(err.code,requestTab,requestOwner)});}

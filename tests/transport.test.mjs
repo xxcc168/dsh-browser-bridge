@@ -116,6 +116,18 @@ async function api(path,body,headers={},method=body===undefined?"GET":"POST",sig
   const res=await fetch(base+path,{method,headers:{"Content-Type":"application/json","X-DSH-Owner":A,...headers},body:body===undefined?undefined:JSON.stringify(body),signal});
   return {status:res.status,data:await res.json()};
 }
+test("legacy peers refuse observations and marked batch steps before taking control",async()=>{
+  const client=new BridgeClient({url:base,autoStart:false});
+  try {
+    await assert.rejects(client.run("browser_observe",{tabId:902,operation:"start",agentId:"mixed"}),/UPGRADE_REQUIRED/);
+    const result=await api("/api/tabs/902/batch",{steps:[{action:"click",selector:"#run",observationId:"stale"}]});
+    assert.equal(result.data.code,"UPGRADE_REQUIRED");assert.equal(localControls.has(902),false);
+    const click=await api("/api/tabs/902/click",{selector:"#run"});
+    const status=await api("/api/requests/"+click.data.requestId);
+    assert.equal(status.data.timing.stage,"extension");assert.ok(status.data.timing.elapsedMs>=0);
+  }finally{client.close();}
+});
+
 test("raw requests cannot bypass mandatory ownership",async()=>{
   const r=await api("/api/tabs/10/click",{selector:"#no"},{"X-DSH-Owner":""});
   assert.equal(r.status,409);assert.equal(r.data.code,"AGENT_ID_REQUIRED");assert.equal(calls.some(c=>c.tabId===10),false);
