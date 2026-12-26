@@ -67,8 +67,10 @@ try {
     assert.ok(existsSync(new URL("./extension/"+path,import.meta.url)),"Missing extension resource: "+path);
   }
   // A shipped package must contain the on-device recognizer and negotiate every terminal capability.
-  for(const file of ["terminal-ocr.ps1","terminal-ocr.cjs"])
-    assert.ok(existsSync(new URL("./bridge/"+file,import.meta.url)),"Missing local OCR asset");
+  // Quick approvals need the local coordinator in addition to the optional OCR helpers.
+  for(const file of ["terminal-ocr.ps1","terminal-ocr.cjs","terminal-quick.cjs"])
+    assert.ok(existsSync(new URL("./bridge/"+file,import.meta.url)),"Missing terminal asset");
+  assert.ok(features.requirements("terminal",{operation:"prefill",waitForApprovalMs:45000}).includes("terminal-quick-v1"));
   for(const operation of ["inspect","read","prepare","prefill","file","download","vision"]){
     const flags=features.requirements("terminal",{operation});
     assert.ok(flags.includes("terminal-v1") && flags.every(flag=>features.capabilities.includes(flag)));

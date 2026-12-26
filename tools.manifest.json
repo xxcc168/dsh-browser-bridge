@@ -2531,7 +2531,7 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "inspect 识别，bind 绑定，status 复核，read 取可见文本，vision 局部识别。仅在授权的空白命令行使用 prefill，立即输入一行、不回车。用户核对并一次批准后，按原 approvalId 调用 send 派发回车。prepare 保留分步申请，file 选件，download 跟踪。未知勿重发。",
+      "description": "inspect 识别，bind 绑定，status 复核，read 取可见文本，vision 局部识别。仅在已授权、单会话、广播关闭的空白命令行使用 prefill。立即预填一行，指定 waitForApprovalMs 时本次调用等待人工批准并复核后派发一次回车，不再调用 send。省略时由原任务核验批准再 send。prepare 分步申请，file 选件，download 跟踪。未知勿重发。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2632,6 +2632,12 @@
             "type": "string",
             "maxLength": 80,
             "description": "send 必须提供弹窗已确认的一次性请求号"
+          },
+          "waitForApprovalMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 55000,
+            "description": "仅 prefill 快捷模式。等待本人核对并批准回车的毫秒数，建议 45000。拒绝、取消或超时后停止，可能留有文字。"
           },
           "deliveryId": {
             "type": "string",

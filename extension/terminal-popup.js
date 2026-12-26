@@ -47,7 +47,9 @@
     panel.dataset.prefilled=String(prefilled);
     if(prefilled){
       $("terminal-title").textContent="核对终端输入";
-      $("terminal-warning").textContent="请核对目标和整行，确保广播已关闭且没有密码提示。拒绝后文字会留在终端。";
+      // The popup itself restores focus. Clicking the terminal to dismiss it invalidates the line.
+      $("terminal-warning").textContent=(r.quick?"快捷模式，批准后立即复核并发送回车。":"批准后由当前任务复核并发送回车。")+
+        "核对整行和目标，确保广播关闭且没有密码提示。不要点击终端、按键或滚动。拒绝后文字会保留。";
       yes.textContent="核对无误，批准回车";
     }
     no.disabled=false;consent.disabled=approved;enabled();

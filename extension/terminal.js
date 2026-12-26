@@ -76,6 +76,7 @@ const terminalBindings=new Map(),terminalPages=new Set();
 const unresolvedTerminalLines=new Map();
 function dropTerminalBinding(id){
   const b=terminalBindings.get(id);
+  if(b?.review)notifyTerminalDecision(b,"invalidated");
   if(b && (b.uncertain || b.delivery || b.textInFlight))
     unresolvedTerminalLines.set(id,b.leaseId);
   terminalBindings.delete(id);
@@ -152,6 +153,8 @@ function terminalIdentity(origin){
   const clear=geometry && !!root.contains(document.elementFromPoint(x,y)) &&
     (!frame || host.elementFromPoint(point.x,point.y)===frame);
   const focus=!!input && document.activeElement===input && document.hasFocus() && (!frame || host.activeElement===frame);
+  // An active tab can still belong to a background window. Expose no window title or other application.
+  const focusState=focus?"ready":!host.hasFocus()?"window":frame && host.activeElement!==frame?"frame":"input";
   const label=(selected[0]?.innerText || frame?.getAttribute("title") || "").trim().slice(0,128);
   const validId=s=>typeof s==="string" && !!s.trim() && s.length<=160 && !/[\x00-\x1f]/.test(s);
   const known=validId(asset)&&validId(account);
@@ -159,7 +162,7 @@ function terminalIdentity(origin){
   const hint=s=>validId(s)?"…"+s.slice(-6):"未知";
   return {identity:[asset,account,sessions[0],params.get("login_to"),params.get("login_account"),label,
     nodeKey(root),nodeKey(screen),nodeKey(input),location.pathname,top.location.pathname],
-    hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,clear,
+    hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,focusState,clear,
     editTicket:globalThis.__dshTerminalGuard?.id,
     broadcastOff:!!host.querySelector('[data-broadcast="off"],[data-broadcast="false"],[data-broadcast="0"]'),
     point,geometry,
@@ -177,7 +180,7 @@ async function terminalInject(binding,func,args=[]){
 }
 function bindingSummary(b,view){
   return {bindingId:b.id,expiresAt:b.expiresAt,frameId:b.frameId,documentId:b.documentId,identityConfirmed:view.known,
-    focused:view.focused,inputPresent:view.input,unobstructed:view.clear,broadcast:view.broadcastOff?"off":"unconfirmed"};
+    focused:view.focused,focusState:view.focusState,inputPresent:view.input,unobstructed:view.clear,broadcast:view.broadcastOff?"off":"unconfirmed"};
 }
 async function measureTerminal(cmd,tab,b){
   const guard=terminalGuard(cmd,tab);

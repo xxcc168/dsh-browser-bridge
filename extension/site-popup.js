@@ -3,6 +3,8 @@
   let state=null,revision=0;
   const tabs=$("site-tab"),mode=$("site-mode"),scope=$("site-scope"),feedback=$("site-feedback");
   const message=(text,error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
+  // Display what the worker actually granted, including after reopening the popup.
+  const summary=site=>site.allow.length+" 项增强权限 · "+(site.scope==="lease"?"仅本次控制":"本站持续有效");
   function filter() {
     const deny=mode.value==="deny";
     $("prefill-only").disabled=mode.value!=="standard" || !state.site.features.terminalPrefill;
@@ -20,6 +22,7 @@
       input.checked=data.site.allow.includes(group.id);label.append(input,group.label);list.append(label);
     }
     filter();$("site-controls").hidden=false;
+    $("site-summary").textContent="当前生效 · "+summary(data.site);
     $("resume-debugger").hidden=!data.site.debugger.blocked;
     const debug=data.site.debugger;
     message(debug.blocked?"调试已由用户停止":debug.attached?"调试已连接 · "+debug.purposes.join(" / "):"本页未连接调试");
@@ -32,11 +35,16 @@
       if(current!==revision)return;
       if(!result?.ok)throw new Error(result?.error || "无法获取权限");
       render(result);
-      if(type==="dsb-set-site")message("已保存 · "+state.site.origin);
+      if(type==="dsb-set-site")message("已保存 · "+summary(state.site)+" · "+state.site.origin);
     } catch(error){if(current===revision)message(error.message,true);}
   }
   tabs.onchange=()=>{state=null;$("site-controls").hidden=true;void send("dsb-get-site");};
   mode.onchange=filter;
+  // Clear the saved message as soon as the operator starts another edit.
+  $("site-controls").addEventListener("change",()=>{
+    const count=$("site-groups").querySelectorAll("input:checked:not(:disabled)").length;
+    message("已选择 "+count+" 项，尚未保存。");
+  });
   // Preserve the operator's mode and scope. A preset never sends a grant or enables unrelated capabilities.
   $("prefill-only").onclick=event=>{
     if(!event.isTrusted || !state || mode.value!=="standard" || $("prefill-only").disabled)return;

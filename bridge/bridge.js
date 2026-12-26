@@ -7,6 +7,7 @@ const {ControlManager}=require("./control-manager.cjs");
 const {acceptImagePart,finishImage}=require("./image-transfer.cjs");
 const {WriteQueue}=require("./write-queue.cjs");
 const {recognizeLocally}=require("./terminal-ocr.cjs");
+const {quickPrefill,notifyReview,disconnectReviews}=require("./terminal-quick.cjs");
 const {extensionCode,codedError}=require("./errors.cjs");
 const {capabilities,requirements}=require("./features.cjs");
 const {controlPolicy}=require("../tools.manifest.json");
@@ -68,6 +69,7 @@ function enqueueWrite(task,ctx) {
   return writeQueue.enqueue(()=>{checkContext(ctx);return task();},ctx.signal);
 }
 function rejectPendingForSocket(sock) {
+  disconnectReviews(sock);
   for(const request of pending.values()) if(request.socket===sock) request.finish(disconnected());
 }
 const wss=new WebSocketServer({noServer:true,maxPayload:4*1024*1024});
@@ -82,6 +84,8 @@ wss.on("connection",sock=>{
       if(sock!==extSocket)return p.reject(disconnected());
       const code=extensionCode(msg.error,"CONTROL_SYNC_FAILED");
       msg.ok===false?p.reject(error(code,msg.error || "扩展拒绝控制同步",409)):p.resolve({...msg,connectionGeneration:p.generation});
+    } else if(sock===extSocket && msg.type==="terminalDecision") {
+      notifyReview(sock,msg);
     } else if(sock===extSocket && msg.type==="controlDrained") {
       controls.drained(msg.tabId,msg.leaseId);
     } else if(sock===extSocket && msg.type==="userStop") {
@@ -181,7 +185,7 @@ async function sendCommand(action,params,ctx) {
   // Confirm the current lease with the extension immediately before dispatch.
   if(ctx.lease)await controls.confirm(ctx.lease,ctx.owner);
   checkContext(ctx);
-  if(sock!==extSocket)throw disconnected();
+  if(sock!==extSocket || (ctx.reviewSocket && ctx.reviewSocket!==sock))throw disconnected();
   requireCapabilities(action,params);
   const id=ctx.record.id+":"+(ctx.commandIndex=(ctx.commandIndex || 0)+1);
   return new Promise((resolve,reject)=>{
@@ -381,6 +385,7 @@ function publicRecord(r) {
   return {requestId:r.id,state:r.state,timing:timing(r),createdAt:r.createdAt,updatedAt:r.updatedAt,deadline:r.deadline,
     ...(r.state==="unknown"?recoveryDetails(r.code,r.tabId,r.owner,r.state,r.id):{}),
     ...(r.error?{error:r.error,code:r.code}:{}),
+    ...(r.textDispatched?{textDispatched:true,automaticRetryAllowed:false}:{}),
     ...(serialized.length>16000?{resultPreview:serialized.slice(0,16000),truncated:true}:{result})};
 }
 // Track explicit claims and delivery marks until acknowledged. Status and emergency release stay available.
@@ -530,6 +535,11 @@ const server=http.createServer(async(req,res)=>{
     if(!body || typeof body!=="object" || Array.isArray(body)) throw error("INVALID_ARGUMENT","body 必须是对象");
     const params={...body,...Object.fromEntries(url.searchParams),...(tabId!==undefined?{tabId}:{})};
     delete params.action;
+    // Only the bridge can link a waiting prefill with a later, specifically approved Enter.
+    const quick=action==="terminal" && params.waitForApprovalMs!==undefined;
+    if(action==="terminal" && ("reviewKey" in params || (quick && (params.operation!=="prefill" ||
+       !Number.isInteger(params.waitForApprovalMs) || params.waitForApprovalMs<1000 || params.waitForApprovalMs>55000))))
+      throw error("INVALID_ARGUMENT","快捷等待仅适用于 prefill，范围 1000 至 55000 毫秒");
     // Native recovery is narrow and explicit; no generic CDP command is exposed.
     if(action==="dialoghandle" && (typeof params.accept!=="boolean" || typeof params.dialogId!=="string" || !params.dialogId || params.dialogId.length>128 ||
       (params.promptText!==undefined && (typeof params.promptText!=="string" || params.promptText.length>2000))))
@@ -575,7 +585,11 @@ const server=http.createServer(async(req,res)=>{
       const statusOnly=["file","download"].includes(action) && params.operation==="status";
       const task=()=>action==="batch"?batch(params,ctx):perform(action,params,ctx);
       // A modal can suspend the FIFO head. Only its lease-bound, ID-checked explicit recovery bypasses it.
-      record.promise=Promise.resolve(lease?.ready).then(()=>{record.admittedAt=Date.now();return WRITE_ACTIONS.has(action) && !statusOnly && action!=="dialoghandle"?enqueueWrite(task,ctx):task();})
+      record.promise=Promise.resolve(lease?.ready).then(()=>{
+        record.admittedAt=Date.now();
+        if(quick)return quickPrefill(params,ctx,extSocket,enqueueWrite,perform,checkContext);
+        return WRITE_ACTIONS.has(action) && !statusOnly && action!=="dialoghandle"?enqueueWrite(task,ctx):task();
+      })
         .then(result=>{
           record.result=result;
           record.state=result?.ok===false?(result.state || "failed"):finish && result?.state==="unknown"?"unknown":"succeeded";
@@ -593,6 +607,7 @@ const server=http.createServer(async(req,res)=>{
       await record.promise;
     }
     const data=record.error?{error:record.error,code:record.code,state:record.state,requestId,timing:timing(record),
+      ...(record.textDispatched?{textDispatched:true,automaticRetryAllowed:false}:{}),
       ...await describeFailure(record.code,tabId,owner,record.state,requestId)}:
       Array.isArray(record.result)?record.result:{...record.result,requestId};
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
@@ -603,6 +618,7 @@ const server=http.createServer(async(req,res)=>{
         // Keep only dispatch metadata. No command, output, identifiers, image or approval is replayable.
         ...(action==="terminal" && typeof data.dispatched==="boolean"?{dispatched:data.dispatched,
           submitted:typeof data.submitted==="boolean"?data.submitted:undefined,
+          reviewState:data.quick===true?data.reviewState:undefined,
           cleanupWarning:data.cleanupWarning==="DEBUGGER_CLEANUP_FAILED"?data.cleanupWarning:undefined}:{}),
         ...(action==="screenshot"?{tabId,imageAvailable:false,width:data.width,height:data.height,bytes:data.bytes,parts:data.parts}:{} )};
     }

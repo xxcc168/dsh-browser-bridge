@@ -157,3 +157,5 @@ h1 {
 #prefill-only { border:1px solid #81aeac; background:white; padding:5px 10px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
 #prefill-only:disabled { cursor:default }
 .prefill-choice p { margin:6px 0 0 }
+/* Separate the worker receipt from the unsaved selection below it. */
+#site-summary { margin:8px 0; font-weight:600; color:#19534e }

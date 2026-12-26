@@ -111,3 +111,20 @@ test("pre-2.2 peers cannot silently enter the new terminal workflow",async()=>{
     assert.deepEqual(requests,["/api/status"]);
   }finally{client.close();}
 });
+
+// Waiting for one human decision is opt-in. An older peer must refuse before taking the tab
+// rather than treating a combined call as a plain prefill with no waiting task.
+test("quick approval is bounded and negotiated before claiming a terminal",async()=>{
+  const schema=manifest.tools.find(t=>t.name==="browser_terminal").inputSchema;
+  const args={tabId:5,agentId:"review",bindingId:"B",operation:"prefill",text:"echo TEST",waitForApprovalMs:45000};
+  validate(schema,args);
+  for(const ms of [0,1.5,55001])assert.throws(()=>validate(schema,{...args,waitForApprovalMs:ms}),/INVALID_ARGUMENT/);
+  const peer={version:"2.2.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1","terminal-v1",
+    "terminal-read-v1","terminal-input-v1","terminal-prefill-v1"]};
+  const client=new BridgeClient({autoStart:false}),calls=[];
+  client.request=async(method,path)=>{calls.push(path);return {...peer,connected:true,extension:peer};};
+  try{
+    await assert.rejects(client.run("browser_terminal",args),{code:"UPGRADE_REQUIRED"});
+    assert.deepEqual(calls,["/api/status"]);
+  }finally{client.close();}
+});

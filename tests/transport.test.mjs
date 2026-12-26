@@ -100,6 +100,9 @@ async function attach() {
       return;
     }
     let data={ok:true};
+    // A synthetic extension acknowledges only text in this transport test. Any later Enter is a failure.
+    if(c.action==="terminal" && c.operation==="prefill")
+      data={dispatched:true,submitted:false,approvalId:"mock-a",deliveryId:"mock-d",expiresAt:Date.now()+4000};
     if(c.action==="listTabs")data=[{id:1,title:"Fixture",url:"https://fixture.test/",active:false}];
     if(c.action==="open")data={id:c.url==="https://fixture.test/post-open-stop"?740:99,url:c.url,active:c.active};
     if(c.action==="click")data={clicked:true};
@@ -432,6 +435,34 @@ test("a write to a lost document stays unknown and never replays the command",as
 test("control acknowledgment errors never return a single initial",async()=>{
   const r=await api("/api/sessions",{action:"status",tabId:751});
   assert.equal(r.data.code,"CONTROL_SYNC_FAILED");
+});
+
+test("quick review releases the queue and never sends Enter after cancellation or disconnect",async()=>{
+  socket.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:[
+    "atomic-session-v1","task-window-v1","terminal-v1","terminal-quick-v1","terminal-prefill-v1","terminal-input-v1","terminal-read-v1"]},
+    controls:[]}));
+  await pause(35);
+  for(const [tabId,cancel] of [[761,true],[762,false]]){
+    const id="terminal-interrupt-"+tabId,signal=new AbortController();
+    const task=api("/api/tabs/"+tabId+"/terminal",{operation:"prefill",bindingId:"fixture",text:"local",waitForApprovalMs:4000},
+      {"X-DSH-Request-Id":id},"POST",signal.signal).catch(err=>{if(err.name!=="AbortError")throw err;});
+    const get=async()=> (await api("/api/requests/"+id)).data;
+    for(let i=0;i<100 && !(await get()).textDispatched;i++)await pause(10);
+    const progress=await get();
+    assert.equal(progress.textDispatched,true);assert.equal(progress.state,"dispatched");
+    assert.equal((await api("/api/status")).data.queuedWrites,0);
+    const old=calls.find(c=>c.tabId===tabId&&c.operation==="prefill");
+    const wake={type:"terminalDecision",tabId,leaseId:localControls.get(tabId).id,reviewKey:old.reviewKey,
+      approvalId:"mock-a",deliveryId:"mock-d",decision:"approved"};
+    if(cancel){signal.abort();await task;}
+    else{const prior=socket;socket=await attach();prior.close();await task;}
+    for(let i=0;i<100 && (await get()).state==="dispatched";i++)await pause(10);
+    const stopped=await get();
+    assert.equal(stopped.state,"unknown");assert.equal(stopped.automaticRetryAllowed,false);
+    assert.equal(stopped.textDispatched,true);
+    socket.send(JSON.stringify(wake));await pause(40);
+    assert.deepEqual(calls.filter(c=>c.tabId===tabId).map(c=>c.operation),["prefill"]);
+  }
 });
 
 test("old extension and disconnected transport report non-writable diagnostic state",async()=>{

@@ -1,11 +1,14 @@
 "use strict";
 // Shared by the HTTP service and all adapters. A version number alone never grants access.
 const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1","capture-v1","viewport-v1","files-v1","downloads-v1","handoff-v1","search-probe-v1","terminal-v1","frame-input-v1","terminal-read-v1","terminal-input-v1","terminal-vision-v1","terminal-prefill-v1"];
+// A waiting task needs cooperation from both peers to avoid stranding the line or duplicating Enter.
+capabilities.push("terminal-quick-v1");
 function requiredCapabilities(action,params) {
   const flags=[];
   if(action==="terminal")flags.push("terminal-v1");
   // A peer that only understands manual entry must not accidentally accept a prefill write.
   if(action==="terminal" && params.operation==="prefill")flags.push("terminal-prefill-v1");
+  if(action==="terminal" && params.waitForApprovalMs!==undefined)flags.push("terminal-quick-v1");
   if(action==="terminal" && ["prepare","prefill","send"].includes(params.operation))flags.push("terminal-input-v1","terminal-read-v1");
   if(action==="terminal" && (params.operation==="download" || params.intent==="download"))flags.push("downloads-v1");
   if(action==="terminal" && ["vision","visionResult"].includes(params.operation))

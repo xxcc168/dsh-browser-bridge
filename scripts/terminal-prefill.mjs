@@ -43,6 +43,8 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
       assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
       await clickElement('$("save-site")');
       await until(()=>evaluate('$("site-feedback").textContent.startsWith("已保存")'),"saved prefill only");
+      // Reflect the actual worker receipt, not just the operator's pre-save selection.
+      assert.match(await evaluate('$("site-feedback").textContent'),/3 项.*仅本次控制/);
     });
     const site=(await call("session_status",{tabId})).site;
     assert.equal(site.scope,"lease");assert.deepEqual(site.allow.sort(),[...permissions].sort());
@@ -71,13 +73,16 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.doesNotMatch(JSON.stringify(record),/PRIVATE|7429/);
     await submit(record.approvalId,"TERMINAL_APPROVAL_REQUIRED");
     let hasEvidence=false;
-    const oneClick=async(accept=true)=>{
+    const oneClick=async(accept=true,quickMode=false)=>{
       await popup(async({evaluate,clickElement,send})=>{
         await until(()=>evaluate('!$("terminal-panel").hidden'),"review of displayed text");
         assert.equal(await evaluate('$("terminal-content").textContent'),text);
         assert.equal(await evaluate('$("terminal-echo").getClientRects().length'),0);
         assert.equal(await evaluate('$("terminal-consent").getClientRects().length'),0);
         assert.equal(await evaluate('$("terminal-accept").disabled'),false);
+        const warning=await evaluate('$("terminal-warning").textContent');
+        assert.match(warning,/不要点击终端、按键或滚动/);
+        assert.equal(warning.includes("快捷模式"),quickMode);
         // Only the isolated, synthetic approval may be saved as test evidence.
         if(process.env.DSH_TERMINAL_REPORT && !hasEvidence){
           const clip=await evaluate('(()=>{const r=$("terminal-panel").getBoundingClientRect();return {x:0,y:Math.max(0,Math.floor(scrollY+r.y)-6),width:418,height:Math.ceil(r.height)+12,scale:1}})()');
@@ -264,6 +269,63 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     await until(async()=>!(await call("session_status",{tabId})).currentOwner,"unknown Enter relinquishes control");
     assert.deepEqual(await counts(),[1,1]);
     console.log("PASS H2 · lost key acknowledgement and failed cleanup remain unknown, no duplicate Enter");
+    // The waiting tool must release the shared write queue while the operator reviews the line.
+    await reset();
+    const quick=async(waitForApprovalMs=10000)=>{
+      let error,settled=false;
+      const result=operation("prefill",{bindingId,text,waitForApprovalMs}).catch(e=>{error=e;}).finally(()=>{settled=true;});
+      const pending=await until(async()=>{
+        if(error)throw error;
+        const s=await status();
+        return s.approval?.state==="pending" && s;
+      },"quick review without blocking other commands",3000);
+      assert.equal(settled,false);assert.equal(pending.approval.quick,true);
+      assert.deepEqual(await counts(),[1,0]);
+      return {pending,result:async()=>{const output=await result;if(error)throw error;return output;}};
+    };
+    const fast=await quick();
+    await oneClick(true,true);
+    const completed=await fast.result();
+    assert.equal(completed.submitted,true);assert.equal(completed.quick,true);
+    assert.equal(completed.automaticRetryAllowed,false);
+    assert.equal(completed.execution,"unknown");assert.equal(completed.verified,false);
+    assert.doesNotMatch(JSON.stringify(completed),/7429|approvalId|deliveryId|reviewKey/);
+    assert.deepEqual(await counts(),[1,1]);
+    await submit(fast.pending.approval.approvalId,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await counts(),[1,1]);
+    console.log("PASS H4 · one quick call yields the queue, waits for a trusted click and sends one Enter");
+    await reset();
+    const declined=await quick();
+    await submit(declined.pending.approval.approvalId,"TERMINAL_QUICK_IN_PROGRESS");
+    await oneClick(false,true);
+    const denied=await declined.result();
+    assert.equal(denied.reviewState,"declined");assert.equal(denied.submitted,false);
+    assert.equal(denied.automaticRetryAllowed,false);
+    assert.deepEqual(await counts(),[1,0]);assert.equal((await status()).blocked,true);
+    const declinedReceipt=await call("request_status",{requestId:denied.requestId});
+    assert.equal(declinedReceipt.result.reviewState,"declined");
+    await reset();
+    const slow=await quick(1500);
+    const timed=await slow.result();
+    assert.equal(timed.reviewState,"expired");assert.equal(timed.submitted,false);
+    assert.equal((await status()).blocked,true);assert.deepEqual(await counts(),[1,0]);
+    await popup(async({evaluate})=>{
+      await until(()=>evaluate('$("terminal-accept").disabled'),"expired button disabled");
+      await evaluate("setTimeout(()=>window.close(),20);true");
+    },{native:true});
+    console.log("PASS H4 · external send, decline and timeout cannot trigger a quick Enter");
+    // Simulate a terminal that loses its own input focus while the popup is open.
+    await reset();
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").blur());
+    const idle=await status();
+    assert.equal(idle.focused,false);assert.equal(idle.focusState,"input");
+    await focus();
+    const blurred=await quick();
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").blur());
+    await oneClick(true,true);
+    await assert.rejects(blurred.result(),/TERMINAL_FOCUS_REQUIRED/);
+    assert.equal((await status()).blocked,true);assert.deepEqual(await counts(),[1,0]);
+    console.log("PASS H4 · lost input focus stops quick dispatch without injecting a click");
   }finally{
     await call("close",{tabId});
     const end=await call("status");

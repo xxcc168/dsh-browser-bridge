@@ -44,6 +44,8 @@
       <summary>站点权限与调试连接</summary>
       <label>标签页<select id="site-tab"></select></label>
       <div id="site-controls" hidden>
+        <!-- Display persisted state separately from the checkboxes being edited. -->
+        <p id="site-summary" role="status"></p>
         <div class="site-row">
           <label>访问模式<select id="site-mode">
             <option value="standard">常规操作</option><option value="readonly">只读</option><option value="deny">拒绝</option>
