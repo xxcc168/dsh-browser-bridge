@@ -35,7 +35,7 @@
     {
       "name": "browser_status",
       "title": "查看服务、扩展和心跳状态",
-      "description": "查看服务、扩展和心跳状态",
+      "description": "连接、版本和协商能力。异常自动详报",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -55,7 +55,7 @@
     {
       "name": "browser_tabs",
       "title": "列出标签页",
-      "description": "按任务列出标签页及窗口；首次控制前可发现各窗口，绑定后仅列出固定窗口",
+      "description": "列出标签和占用。首控后仅限绑定窗口",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -65,11 +65,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识；与后续页面操作相同，宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称，不作为身份凭据"
+            "type": "string"
           }
         },
         "required": [],
@@ -83,7 +82,7 @@
     {
       "name": "browser_open",
       "title": "打开标签页",
-      "description": "打开标签页，默认后台；绑定后固定在任务首个受控标签所在窗口",
+      "description": "默认后台开页，首控后固定窗口",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -99,23 +98,22 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "首个标签可指定目标窗口；绑定后传其他窗口会被拒绝"
+            "description": "仅首次选窗，后续不得跨窗"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "temporary": {
             "type": "boolean",
-            "description": "明确标记为临时页。仅可在结束任务时按站点授权尝试回收，默认保留"
+            "description": "标记临时页，默认保留"
           }
         },
         "required": [
@@ -131,29 +129,28 @@
     {
       "name": "browser_navigate",
       "title": "请求页面跳转",
-      "description": "请求页面跳转；用 wait 确认就绪",
+      "description": "跳转后用 wait 确认就绪",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "url": {
             "type": "string",
@@ -161,11 +158,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -189,30 +185,28 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -235,30 +229,28 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -274,29 +266,28 @@
     {
       "name": "browser_read",
       "title": "读取正文",
-      "description": "读取正文；默认 8000 字符，支持续读",
+      "description": "读取正文，默认 8000 字符，可续读",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "maxText": {
             "type": "integer",
@@ -312,11 +303,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -332,29 +322,28 @@
     {
       "name": "browser_extract",
       "title": "提取元素状态与定位信息",
-      "description": "提取元素状态与定位信息；总预算和分页",
+      "description": "分页提取元素状态与内容",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "offset": {
             "type": "integer",
@@ -376,11 +365,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -397,33 +385,32 @@
     {
       "name": "browser_click",
       "title": "单次点击",
-      "description": "单次点击；默认要求唯一可见匹配。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
+      "description": "点击一次。唯一可见匹配，增强可用角色、引用或坐标",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "text": {
             "type": "string",
@@ -437,16 +424,15 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           },
           "mode": {
             "type": "string",
@@ -454,54 +440,51 @@
               "dom",
               "trusted"
             ],
-            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+            "description": "默认 dom，trusted 需授权且不重试"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "ref": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前快照的临时引用"
+            "description": "当前快照引用"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
+            "description": "同源子页需 frames 的双 ID 与唯一 CSS"
           },
           "basisId": {
             "type": "string",
             "maxLength": 80,
-            "description": "快照或截图返回的坐标基准 id"
+            "description": "快照或截图基准"
           },
           "x": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点横坐标"
+            "maximum": 100000
           },
           "y": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点纵坐标"
+            "maximum": 100000
           },
           "downloadId": {
             "type": "string",
@@ -522,33 +505,32 @@
     {
       "name": "browser_type",
       "title": "填写输入框",
-      "description": "填写输入框；返回验证结果而不回显全文。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
+      "description": "填写并验证，不回显全文。增强支持角色或引用",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "text": {
             "type": "string",
@@ -560,11 +542,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "mode": {
             "type": "string",
@@ -572,37 +553,36 @@
               "dom",
               "trusted"
             ],
-            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+            "description": "默认 dom，trusted 需授权且不重试"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "ref": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前快照的临时引用"
+            "description": "当前快照引用"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
+            "description": "同源子页需 frames 的双 ID 与唯一 CSS"
           },
           "editor": {
             "type": "string",
@@ -611,7 +591,7 @@
               "ace",
               "monaco"
             ],
-            "description": "指定编辑器根节点，替换模型全文并回读。优先显式指定类型"
+            "description": "指定编辑器根节点，全文替换并回读"
           }
         },
         "required": [
@@ -628,29 +608,28 @@
     {
       "name": "browser_key",
       "title": "合成按键事件",
-      "description": "合成按键事件；不保证浏览器默认快捷键。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
+      "description": "合成按键不保证默认行为，增强可按角色或引用定位",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "key": {
             "type": "string",
@@ -666,16 +645,15 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           },
           "mode": {
             "type": "string",
@@ -683,37 +661,36 @@
               "dom",
               "trusted"
             ],
-            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+            "description": "默认 dom，trusted 需授权且不重试"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "ref": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前快照的临时引用"
+            "description": "当前快照引用"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
+            "description": "同源子页需 frames 的双 ID 与唯一 CSS"
           },
           "selector": {
             "type": "string",
@@ -735,29 +712,28 @@
     {
       "name": "browser_wait",
       "title": "等待元素状态",
-      "description": "等待元素状态；超时是错误，不滚动页面",
+      "description": "等待元素，超时报错，不滚动",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "state": {
             "type": "string",
@@ -782,30 +758,29 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           },
           "actionId": {
             "type": "string",
             "maxLength": 145,
-            "description": "该次点击或按键结果中的 observation.actionId"
+            "description": "observation.actionId"
           },
           "strict": {
             "type": "boolean",
-            "description": "严格等待唯一、可见、未遮挡且位置稳定的 CSS 控件，不滚动"
+            "description": "唯一可见、未遮挡且稳定的 CSS 目标"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           }
         },
         "required": [
@@ -822,29 +797,28 @@
     {
       "name": "browser_eval",
       "title": "执行页面 JS 表达式（等待 Promise）",
-      "description": "执行页面 JS 表达式（等待 Promise）；受 CSP 限制，按写操作串行",
+      "description": "执行 JS 表达式，等待 Promise，受 CSP 限制，串行写",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "expression": {
             "type": "string",
@@ -858,16 +832,15 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           }
         },
         "required": [
@@ -884,37 +857,35 @@
     {
       "name": "browser_screenshot",
       "title": "页面截图",
-      "description": "默认前台可见截图会激活标签。后台、整页、裁剪需本站授权，绝不回退到前台。MCP 返回 PNG 图片，增强模式另附坐标基准。",
+      "description": "默认前台截图会激活标签。后台、整页和裁剪需授权，不回退前台。增强附坐标基准",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "mode": {
             "type": "string",
@@ -976,13 +947,12 @@
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           }
         },
         "required": [
@@ -998,7 +968,7 @@
     {
       "name": "browser_search",
       "title": "浏览器搜索",
-      "description": "浏览器搜索。遇到访问验证时保留原标签并提示人工操作。完成后可带原关键词、引擎和 resumeTabId 续读，不重新搜索或关闭该页。",
+      "description": "浏览器搜索。验证时保留原页供人工处理，按原条件续读",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1025,15 +995,14 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "人工验证后续读原搜索标签的 ID。必须由同一任务持有控制权，关键词和引擎须与当前结果页一致。"
+            "description": "原任务、原词、原引擎续读，不重搜或关页"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1056,26 +1025,25 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "dx": {
             "type": "number"
@@ -1085,11 +1053,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1112,26 +1079,25 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "checked": {
             "type": "boolean",
@@ -1139,11 +1105,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1168,26 +1133,25 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "value": {
             "type": "string",
@@ -1205,11 +1169,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1226,41 +1189,39 @@
     {
       "name": "browser_hover",
       "title": "向元素发送合成悬停事件",
-      "description": "向元素发送合成悬停事件。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
+      "description": "合成悬停，增强支持角色、引用或坐标",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "frameId": {
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647,
-            "description": "frame id；默认主 frame"
+            "description": "默认主框架"
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "selector": {
             "type": "string",
-            "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+            "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "mode": {
             "type": "string",
@@ -1268,54 +1229,51 @@
               "dom",
               "trusted"
             ],
-            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+            "description": "默认 dom，trusted 需授权且不重试"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "ref": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前快照的临时引用"
+            "description": "当前快照引用"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
+            "description": "同源子页需 frames 的双 ID 与唯一 CSS"
           },
           "basisId": {
             "type": "string",
             "maxLength": 80,
-            "description": "快照或截图返回的坐标基准 id"
+            "description": "快照或截图基准"
           },
           "x": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点横坐标"
+            "maximum": 100000
           },
           "y": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点纵坐标"
+            "maximum": 100000
           }
         },
         "required": [
@@ -1338,20 +1296,18 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1367,23 +1323,22 @@
     {
       "name": "browser_batch",
       "title": "连续执行最多 20 步",
-      "description": "连续执行最多 20 步；失败即停止并返回已完成步骤",
+      "description": "顺序执行最多 20 步，失败即停不回滚",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "steps": {
             "type": "array",
@@ -1410,7 +1365,7 @@
                 },
                 "selector": {
                   "type": "string",
-                  "description": "CSS（支持 >>> 穿透 open shadow）、text=文本、label=标签、placeholder=提示、role=button[name=\"名称\"]"
+                  "description": "CSS(>>>), text=, label=, placeholder=, role=button[name=\"…\"]"
                 },
                 "text": {
                   "type": "string",
@@ -1519,17 +1474,17 @@
                 "documentId": {
                   "type": "string",
                   "maxLength": 128,
-                  "description": "期望顶层文档 id"
+                  "description": "顶层文档"
                 },
                 "observationId": {
                   "type": "string",
                   "maxLength": 80,
-                  "description": "当前任务和文档的观测标识"
+                  "description": "本文档观测号"
                 },
                 "actionId": {
                   "type": "string",
                   "maxLength": 145,
-                  "description": "该次点击或按键结果中的 observation.actionId"
+                  "description": "observation.actionId"
                 },
                 "mode": {
                   "type": "string",
@@ -1537,44 +1492,42 @@
                     "dom",
                     "trusted"
                   ],
-                  "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+                  "description": "默认 dom，trusted 需授权且不重试"
                 },
                 "root": {
                   "type": "string",
                   "maxLength": 512,
-                  "description": "唯一的上级 CSS 根节点"
+                  "description": "唯一 CSS 根"
                 },
                 "role": {
                   "type": "string",
                   "maxLength": 80,
-                  "description": "确切的可访问角色"
+                  "description": "精确角色"
                 },
                 "name": {
                   "type": "string",
                   "maxLength": 200,
-                  "description": "确切的可访问名称"
+                  "description": "精确无障碍名称"
                 },
                 "ref": {
                   "type": "string",
                   "maxLength": 80,
-                  "description": "当前快照的临时引用"
+                  "description": "当前快照引用"
                 },
                 "basisId": {
                   "type": "string",
                   "maxLength": 80,
-                  "description": "快照或截图返回的坐标基准 id"
+                  "description": "快照或截图基准"
                 },
                 "x": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 100000,
-                  "description": "起点横坐标"
+                  "maximum": 100000
                 },
                 "y": {
                   "type": "number",
                   "minimum": 0,
-                  "maximum": 100000,
-                  "description": "起点纵坐标"
+                  "maximum": 100000
                 },
                 "editor": {
                   "type": "string",
@@ -1616,11 +1569,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1637,7 +1589,7 @@
     {
       "name": "browser_request_status",
       "title": "查询命令状态与结果",
-      "description": "查询命令状态与结果；不重放请求",
+      "description": "查原请求，绝不重放",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1647,11 +1599,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           }
         },
         "required": [
@@ -1667,7 +1618,7 @@
     {
       "name": "browser_session",
       "title": "管理租约与任务交接",
-      "description": "acquire/renew/release 管理租约。keep 标记当前租约的交付页。finish 交还本任务全部控制，默认保留页面。仅 closeTemporary=true 且已获站点授权才回收仍能确认归属的临时页。",
+      "description": "管理租约。keep 标记交付页，finish 交还全部控制。仅授权且 closeTemporary=true 才回收本任务临时页",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1685,24 +1636,22 @@
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "closeTemporary": {
             "type": "boolean",
@@ -1734,27 +1683,25 @@
     {
       "name": "browser_session_status",
       "title": "查看当前任务的标签页控制状态",
-      "description": "原子查询连接、运行版本、标签页 generation、所有者、剩余租约和 canRead/canWrite；查询不续租。状态是当前快照，实际动作仍检查归属。",
+      "description": "查归属、期限、权限和阻塞，不续租。动作仍复核",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "可选控制会话 id，必须同时属于当前任务；传旧 id 不自动重建"
+            "description": "仅本任务，失效不重取"
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "full": {
             "type": "boolean",
@@ -1774,27 +1721,25 @@
     {
       "name": "browser_dialog",
       "title": "读取原生弹窗状态",
-      "description": "读取原生 alert/confirm/prompt/beforeunload 状态，包括空正文；不注入页面、不关闭弹窗。需用户在扩展弹窗启用观测；known=false 不表示没有弹窗。停止或占用时用 browser_session_status 查看阻塞摘要。",
+      "description": "查原生弹窗，需手动启用观测。known=false 不代表无弹窗。停止或占用时查 session_status",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -1810,15 +1755,14 @@
     {
       "name": "browser_handle_dialog",
       "title": "显式处理当前原生弹窗",
-      "description": "仅按最新 dialogId 确认或取消原生弹窗；accept 必填，promptText 仅用于 prompt。可能触发页面后续业务逻辑，必须先确认用户意图，不自动处理或重放原请求。可解开被弹窗暂停的写队列，但不能绕过其他任务占用或用户停止；停止后由用户处理。",
+      "description": "仅按用户明确决定处理最新 dialogId。可能触发业务操作，不自动确认或重放。停止后交由用户处理",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "dialogId": {
             "type": "string",
@@ -1834,15 +1778,14 @@
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -1860,23 +1803,21 @@
     {
       "name": "browser_ensure_session",
       "title": "确认并恢复当前任务的控制权",
-      "description": "确认、续租或在无有效占用者且旧操作已结束时重新获取控制；不抢占、不绕过用户停止、不重放页面动作。",
+      "description": "确认、续租或空闲时重获控制。不抢占、不绕过停止、不重放",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "agentId": {
             "type": "string",
-            "description": "本任务稳定且唯一的标识（建议 UUID）；同一任务连续调用保持不变。宿主已提供身份时可省略"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+            "type": "string"
           },
           "full": {
             "type": "boolean",
@@ -1896,23 +1837,22 @@
     {
       "name": "browser_observe",
       "title": "按标签启停脱敏观测",
-      "description": "仅观测当前文档顶层同站网络及控制台级别。需本站授权。关联操作需先提供准确 path 和 method，再将 observationId 交给一次点击或按键。",
+      "description": "授权后观测顶层同站网络和控制台级别。关联点击或按键需先指定 path、method",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "operation": {
             "type": "string",
@@ -1925,7 +1865,7 @@
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           },
           "categories": {
             "type": "array",
@@ -2002,11 +1942,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2023,29 +1962,28 @@
     {
       "name": "browser_events",
       "title": "读取事件与查询核验结论",
-      "description": "在写队列外按游标读取。提供 actionId 可区分动作、网络、请求归属、业务结果和页面刷新。超时或证据不足时不得换号重放。",
+      "description": "按游标读事件。用 actionId 核对网络、归属、业务结果及刷新，超时或不明勿重发",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "observationId": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前任务和文档的观测标识"
+            "description": "本文档观测号"
           },
           "actionId": {
             "type": "string",
             "maxLength": 145,
-            "description": "该次点击或按键结果中的 observation.actionId"
+            "description": "observation.actionId"
           },
           "cursor": {
             "type": "integer",
@@ -2067,11 +2005,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2088,44 +2025,42 @@
     {
       "name": "browser_snapshot",
       "title": "读取有界可访问性快照",
-      "description": "按局部根节点获取主文档语义控件和临时引用。按候选分页，下一次快照和页面变化均使原引用失效。",
+      "description": "主文档语义快照，按候选分页。页面变化或新快照使引用失效",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "visibleOnly": {
             "type": "boolean",
@@ -2151,11 +2086,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2171,70 +2105,66 @@
     {
       "name": "browser_drag",
       "title": "浏览器级拖动",
-      "description": "按元素、快照引用或截图基准定位，指定 CSS 终点、像素终点或 CSS 位移。可校验最终值，不能保证完整移动轨迹。",
+      "description": "按元素、引用或截图基准拖动，可验终值，不保证轨迹",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "root": {
             "type": "string",
             "maxLength": 512,
-            "description": "唯一的上级 CSS 根节点"
+            "description": "唯一 CSS 根"
           },
           "role": {
             "type": "string",
             "maxLength": 80,
-            "description": "确切的可访问角色"
+            "description": "精确角色"
           },
           "name": {
             "type": "string",
             "maxLength": 200,
-            "description": "确切的可访问名称"
+            "description": "精确无障碍名称"
           },
           "ref": {
             "type": "string",
             "maxLength": 80,
-            "description": "当前快照的临时引用"
+            "description": "当前快照引用"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           },
           "basisId": {
             "type": "string",
             "maxLength": 80,
-            "description": "快照或截图返回的坐标基准 id"
+            "description": "快照或截图基准"
           },
           "x": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点横坐标"
+            "maximum": 100000
           },
           "y": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100000,
-            "description": "起点纵坐标"
+            "maximum": 100000
           },
           "selector": {
             "type": "string",
@@ -2293,11 +2223,10 @@
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2313,23 +2242,22 @@
     {
       "name": "browser_viewport",
       "title": "临时设置或恢复视口",
-      "description": "测量、设置或清除当前租约的视口覆盖。必须核对 verified 与实测尺寸。后台页可能需要同时授权截图以刷新合成。",
+      "description": "测量、设置或恢复租约视口。核对 verified 和实测尺寸，后台可能需截图授权",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "operation": {
             "type": "string",
@@ -2361,20 +2289,18 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2391,23 +2317,22 @@
     {
       "name": "browser_file",
       "title": "请求用户选择并一次性放入文件",
-      "description": "仅接收扩展弹窗选定并确认的普通文件。request 后核对 fileId，再 apply。选入可能自动上传，控件验证不表示上传成功。禁止传本地路径。",
+      "description": "仅用弹窗确认的文件。核对 fileId 再 apply，选入可能自动上传，不能证明上传成功。禁止传路径",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "operation": {
             "type": "string",
@@ -2444,20 +2369,18 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2474,23 +2397,22 @@
     {
       "name": "browser_download",
       "title": "核对本次下载",
-      "description": "start 指定来源路径，把 downloadId 传给本次 browser_click，再用 status 核验。启用可选 downloads 权限并唯一匹配已完成记录时返回完整路径。绝不自动打开。",
+      "description": "start 后将 downloadId 交给 click，再查 status。授权且唯一匹配已完成记录才返回完整路径，绝不自动打开",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "标签页 id"
+            "maximum": 2147483647
           },
           "sessionId": {
             "type": "string",
-            "description": "当前任务的有效控制会话 id"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
-            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "operation": {
             "type": "string",
@@ -2514,20 +2436,18 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "顶层文档"
           },
           "expectedUrl": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "期望页面 URL"
+            "maxLength": 4096
           },
           "agentId": {
             "type": "string",
-            "description": "稳定任务身份；不能冒用其他任务"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名称"
+            "type": "string"
           }
         },
         "required": [
@@ -2544,15 +2464,14 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "inspect 识别，bind 绑定，status 复核，read 取可见文本，vision 局部识别。仅在已授权、单会话、广播关闭的空白命令行使用 prefill。立即预填一行，指定 waitForApprovalMs 时本次调用等待人工批准并复核后派发一次回车，不再调用 send。省略时由原任务核验批准再 send。prepare 分步申请，file 选件，download 跟踪。未知勿重发。",
+      "description": "先 inspect、bind、status。仅限已授权、单会话、广播关闭的空白命令行。prefill 立即输入，有 waitForApprovalMs 则核对批准后提交一次，禁止另调 send。否则核对批准再 send。prepare 分步确认。未知勿重发",
       "inputSchema": {
         "type": "object",
         "properties": {
           "tabId": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647,
-            "description": "目标标签页"
+            "maximum": 2147483647
           },
           "operation": {
             "type": "string",
@@ -2573,20 +2492,19 @@
           "sessionId": {
             "type": "string",
             "maxLength": 160,
-            "description": "当前任务的控制会话"
+            "description": "仅本任务，失效不重取"
           },
           "requestId": {
             "type": "string",
             "maxLength": 128,
-            "description": "用于查询原请求状态，结果未知时不重发"
+            "description": "幂等号，结果未知查原号勿重发"
           },
           "agentId": {
             "type": "string",
-            "description": "稳定且独立的任务身份"
+            "description": "任务唯一且固定，可由宿主提供"
           },
           "agentName": {
-            "type": "string",
-            "description": "任务展示名"
+            "type": "string"
           },
           "frameId": {
             "type": "integer",
@@ -2612,7 +2530,7 @@
           "cursor": {
             "type": "string",
             "maxLength": 80,
-            "description": "上次读取的临时游标，只相对上个画面判断追加"
+            "description": "上次读取的游标"
           },
           "maxText": {
             "type": "integer",
@@ -2623,7 +2541,7 @@
           "expect": {
             "type": "string",
             "maxLength": 160,
-            "description": "仅对完整新增行检查的普通标记，不代表执行成功"
+            "description": "仅核对完整新增行，不证明执行成功"
           },
           "intent": {
             "type": "string",
@@ -2634,7 +2552,7 @@
               "wheel",
               "download"
             ],
-            "description": "prepare 的单次操作。文字和回车分别申请"
+            "description": "prepare 单次意图，文字与回车分审"
           },
           "text": {
             "type": "string",
@@ -2650,7 +2568,7 @@
             "type": "integer",
             "minimum": 1000,
             "maximum": 55000,
-            "description": "仅 prefill 快捷模式。等待本人核对并批准回车的毫秒数，建议 45000。拒绝、取消或超时后停止，可能留有文字。"
+            "description": "仅 prefill，建议 45000。超时、拒绝或取消停止，可能残留文字"
           },
           "deliveryId": {
             "type": "string",
@@ -2731,15 +2649,15 @@
               "height"
             ],
             "additionalProperties": false,
-            "description": "相对终端画面左上角的 CSS 像素区域，须完整可见，默认取整个可见终端"
+            "description": "终端内可见 CSS 区域，默认整个画面"
           },
           "recognize": {
             "type": "boolean",
-            "description": "默认使用 Windows 本机 OCR，无可用识别器时明确返回不可用"
+            "description": "默认 Windows 本机 OCR"
           },
           "includeImage": {
             "type": "boolean",
-            "description": "显式请求终端裁剪图，默认不返回。DSH 和 CLI 会将请求的图片保存到本地"
+            "description": "显式返回裁剪图，DSH/CLI 落盘"
           }
         },
         "required": [

@@ -106,3 +106,34 @@ test("stopped, occupied, blocked and mixed-peer snapshots keep all diagnostic de
     assert.deepEqual(result.data.dialog,event.dialog);
   }
 });
+
+// Count public registration bytes without a model dependency. Check safeguards and the nested batch schema too.
+test("tool lists fit the compact metadata budget and still describe protected actions",async()=>{
+  const {Client}=await import("@modelcontextprotocol/sdk/client/index.js");
+  const {StdioClientTransport}=await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const {fileURLToPath}=await import("node:url");
+  const mcp=new Client({name:"schema-budget",version:"1"});
+  const entry=fileURLToPath(new URL("../examples/mcp-server.mjs",import.meta.url));
+  const env={...process.env,DSH_BRIDGE_AUTOSTART:"false",DSH_BRIDGE_URL:"http://127.0.0.1:1",DSH_BRIDGE_PROFILE:"all"};
+  const list=[],dispose=[];
+  try{
+    await mcp.connect(new StdioClientTransport({command:process.execPath,args:[entry],env,stderr:"pipe"}));
+    const registry=await mcp.listTools();
+    const {apply}=await import("../lib/index.js");
+    apply({tools:{register:({name,description,parameters})=>list.push({name,description,parameters})},
+      on:(event,fn)=>dispose.push(fn)},{autoStart:false,port:1,profile:"all",requestTimeoutMs:60000});
+    const lookup=n=>registry.tools.find(t=>t.name==="browser_"+n);
+    assert.equal(registry.tools.length,35);
+    assert.deepEqual(list.map(t=>t.name),registry.tools.map(t=>t.name));
+    assert.equal(lookup("batch").inputSchema.properties.steps.maxItems,20);
+    assert.equal(lookup("terminal").inputSchema.properties.waitForApprovalMs.maximum,55000);
+    assert.equal(lookup("handle_dialog").annotations.destructiveHint,true);
+    assert.match(lookup("terminal").description,/批准/);
+    assert.match(lookup("terminal").description,/重发/);
+    const sizes=[registry,list].map(o=>Buffer.byteLength(JSON.stringify(o)));
+    assert.ok(sizes[0]<=49000 && sizes[1]<=38500,"MCP / DSH registration bytes "+sizes);
+  }finally{
+    for(const fn of dispose)await fn();
+    await mcp.close();
+  }
+});
