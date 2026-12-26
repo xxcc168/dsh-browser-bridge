@@ -2531,7 +2531,7 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "inspect 识别、bind 绑定、status 复核、read 读取经授权的可见终端行。纯画布及敏感提示不返回正文。",
+      "description": "inspect 识别，bind 绑定，status 复核，read 读取可见行。prepare 申请单次动作，弹窗人工确认后 send。回车另行申请，未知勿重试。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2547,7 +2547,9 @@
               "inspect",
               "bind",
               "status",
-              "read"
+              "read",
+              "prepare",
+              "send"
             ],
             "description": "终端操作"
           },
@@ -2605,6 +2607,29 @@
             "type": "string",
             "maxLength": 160,
             "description": "仅对完整新增行检查的普通标记，不代表执行成功"
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "text",
+              "enter"
+            ],
+            "description": "prepare 的单次操作。文字和回车分别申请"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "只允许单行可打印的非敏感文字"
+          },
+          "approvalId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "send 必须提供弹窗已确认的一次性请求号"
+          },
+          "deliveryId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "单独申请回车时提供之前的文字送达编号"
           }
         },
         "required": [

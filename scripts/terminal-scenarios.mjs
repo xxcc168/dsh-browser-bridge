@@ -155,6 +155,100 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await call("read",{tabId,frameId:gate.frameId},"TERMINAL_READ_REQUIRED");
     await call("extract",{tabId,frameId:gate.frameId,selector:".xterm-rows"},"TERMINAL_READ_REQUIRED");
     console.log("PASS G4 · read-only consent, canvas unknown, de-identified text, new output cursor, secret prompt");
+    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput"]));
+    // Only a simulated terminal in a disposable profile. Count trusted events, never run text.
+    const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument,box=doc.querySelector("textarea");
+      window.audit={text:0,enter:0,keys:[]};
+      box.oninput=e=>{
+        if(!e.isTrusted)return;
+        ++audit.text;
+        const line=doc.querySelector(".xterm-rows")?.lastElementChild;
+        if(line && !window.suppressEcho)line.textContent+=box.value;
+        box.value="";
+      };
+      box.onkeydown=e=>{
+        if(!e.isTrusted)return;
+        e.preventDefault();audit.keys.push(e.key);if(e.key==="Enter")++audit.enter;
+      };
+    });
+    await focus();
+    const {bindingId}=await bind();
+    const prepare=(intent,extra={},code)=>terminal("prepare",{bindingId,intent,...extra},code);
+    const send=(record,code,extra={})=>terminal("send",{bindingId,approvalId:record.approvalId,...extra},code);
+    const approve=async(kind,echo,expectedError=false)=>{
+      await popup(async({selectTab,clickElement,evaluate,send:cdp})=>{
+        await selectTab(tabId);
+        await until(()=>evaluate('!$("terminal-panel").hidden'),"terminal review");
+        assert.equal(await evaluate('$("terminal-panel").dataset.kind'),kind);
+        // A DOM click from a script cannot consent on the user's behalf.
+        await evaluate('$("terminal-accept").click()');
+        assert.equal(await evaluate('$("terminal-accept").disabled'),true);
+        if(echo!==undefined){
+          await clickElement('$("terminal-echo")');await cdp("Input.insertText",{text:echo});
+        }
+        await clickElement('$("terminal-consent")');
+        await clickElement('$("terminal-accept")');
+        if(expectedError)await until(()=>evaluate('$("terminal-feedback").textContent.includes("ECHO_MISMATCH")'),"wrong manual echo rejected");
+        else await until(()=>evaluate('$("terminal-feedback").dataset.done==="true"'),"terminal approved",3500);
+      });
+      await focus();
+    };
+    const sample="DSH 样本 05";
+    const request=await prepare("text",{text:sample});
+    await send(request,"TERMINAL_APPROVAL_REQUIRED");
+    await approve("text");
+    const printed=await send(request);
+    assert.equal(printed.echo,"matched");assert.equal(printed.submitted,false);assert.ok(printed.deliveryId);
+    await send(request,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[1,0]);
+    await prepare("enter",{deliveryId:"wrong"},"TERMINAL_ECHO_REQUIRED");
+    const enter=await prepare("enter",{deliveryId:printed.deliveryId});
+    await send(enter,"TERMINAL_APPROVAL_REQUIRED");
+    await approve("enter");
+    const submitted=await send(enter);
+    assert.equal(submitted.execution,"unknown");assert.equal(submitted.submitted,true);
+    await send(enter,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[1,1]);
+    console.log("PASS G5 · two user reviews, exactly one text and one separately approved Enter, no replay");
+    // A canvas has no text rows. Only the operator can compare what was displayed.
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelector(".xterm-rows").remove());
+    const canvasRequest=await prepare("text",{text:"DSH-CANVAS"});
+    await approve("text");
+    const manual=await send(canvasRequest);
+    assert.equal(manual.echo,"manual_required");
+    await prepare("enter",{deliveryId:manual.deliveryId},"TERMINAL_REVIEW_PENDING");
+    await approve("echo","WRONG",true);
+    assert.equal((await terminal("status",{bindingId})).delivery.echo,"manual_required");
+    await approve("echo","DSH-CANVAS");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[2,1]);
+    const separate=await prepare("enter",{deliveryId:manual.deliveryId});
+    await approve("enter");await send(separate);
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[2,2]);
+    console.log("PASS G5 · canvas manual comparison, mismatch blocked, explicit second review for Enter");
+    const moved=await prepare("text",{text:"never dispatched"});
+    await approve("text");
+    await fixture(()=>document.querySelector("input").focus());
+    await send(moved,"TERMINAL_FOCUS_REQUIRED");
+    await focus();await send(moved,"TERMINAL_APPROVAL_EXPIRED");
+    await call("key",{tabId,key:"Enter"},"TERMINAL_REVIEW_REQUIRED");
+    await call("eval",{tabId,expression:"1"},"TERMINAL_REVIEW_REQUIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[2,2]);
+    console.log("PASS G5 · lost focus consumes grant, generic key and script cannot bypass approval");
+    // A missing receipt is not a reason to press Enter or submit another copy.
+    await fixture(()=>{
+      window.suppressEcho=true;
+      document.querySelector("iframe").contentDocument.querySelector(".xterm-screen")
+        .insertAdjacentHTML("beforeend",'<div class="xterm-rows"><div>ready</div></div>');
+    });
+    const missing=await prepare("text",{text:"not echoed"});
+    await approve("text");
+    const failed=await send(missing,"TERMINAL_DELIVERY_UNKNOWN");
+    assert.equal(failed.state,"unknown");assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[3,2]);
+    assert.equal((await call("request_status",{requestId:failed.requestId})).state,"unknown");
+    await until(async()=>!(await call("session_status",{tabId})).currentOwner,"uncertain delivery lease drain");
+    console.log("PASS G5 · missing echo quarantined, status unknown, no repeated text or Enter");
   }finally{
     if(tabId!==undefined)await call("close",{tabId}).catch(()=>{});
     await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

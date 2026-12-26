@@ -128,3 +128,14 @@ h1 {
 #selected-files {max-width:100%;font-size:12px}
 #file-panel {background:#f6faff;border-color:#b5cae1}
 #file-target,#file-names {margin:7px 0;white-space:pre-wrap}
+
+/* Terminal approvals stay distinct from the standard site's persistent settings. */
+#terminal-panel { border-left:4px solid #a35a08; background:#fffaf1; color:#3c3021 }
+#terminal-panel[hidden], #terminal-manual[hidden] { display:none }
+#terminal-target, #terminal-content { white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext }
+#terminal-content { padding:10px; background:#153143; color:#dcf7ec; line-height:1.6; border-radius:6px; user-select:text }
+#terminal-warning { color:#904700 }
+#terminal-panel[data-kind="enter"] { border-left-color:#b72c30 }
+#terminal-panel[data-kind="enter"] #terminal-accept { background:#ac202c; color:white }
+#terminal-echo { width:100%; box-sizing:border-box }
+#terminal-feedback { display:block; margin-top:6px; overflow-wrap:anywhere }

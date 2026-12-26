@@ -57,3 +57,16 @@ test("JumpServer discovery redacts private parameters in inventories and session
   const frames=await w.command("frames");
   assert.doesNotMatch(JSON.stringify(frames),/PRIVATE|token=/);
 });
+
+// Before any UI or debugger work, reject unapproved and potentially multi-submit requests.
+test("terminal input requires a separate grant and a single printable line",async()=>{
+  const w=await worker();await w.control();
+  const prepare=text=>w.command("terminal",{operation:"prepare",intent:"text",text,bindingId:"none"});
+  await w.policy("readonly",["terminalRead"]);await assert.rejects(prepare("test"),/SITE_READ_ONLY/);
+  await w.policy("standard",["terminalRead","input"]);await assert.rejects(prepare("test"),/SITE_PERMISSION_REQUIRED/);
+  await w.policy("standard",["terminalRead","terminalInput"]);
+  for(const text of ["","a\nb","a\rb","x\t","a\u001bb","x\u2028y","left\u202eright","a\u0000","a".repeat(513),"token=never-share"])
+    await assert.rejects(prepare(text),/TERMINAL_TEXT_REJECTED/);
+  await assert.rejects(prepare("普通测试"),/TERMINAL_BINDING_EXPIRED/);
+  assert.equal(await w.popup({type:"dsb-terminal-approve"},"content.js"),null);
+});

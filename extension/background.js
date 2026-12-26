@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -610,6 +610,9 @@ chrome.tabs.onRemoved.addListener(tabId=>{
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   const fromPopup=sender.id===chrome.runtime.id && sender.url===chrome.runtime.getURL("popup.html");
   const fromPage=!fromPopup && sender.id===chrome.runtime.id && sender.tab && sender.frameId===0;
+  if(fromPopup && ["dsb-terminal-pending","dsb-terminal-approve","dsb-terminal-cancel"].includes(msg?.type)){
+    void terminalPopup(msg).then(respond,error=>respond({ok:false,error:error.message}));return true;
+  }
   if(fromPopup && ["dsb-pending-file","dsb-approve-file","dsb-cancel-file"].includes(msg?.type)) {
     void filePopup(msg).then(respond,error=>respond({ok:false,error:error.message}));return true;
   }

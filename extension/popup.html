@@ -45,6 +45,21 @@
       </div>
       <output id="site-feedback" role="status"></output>
     </details>
+    <!-- Only the extension UI can confirm the exact terminal operation. Never interpret page-provided HTML. -->
+    <section class="panel" id="terminal-panel" hidden>
+      <strong id="terminal-title"></strong>
+      <p id="terminal-target"></p>
+      <pre id="terminal-content" dir="ltr"></pre>
+      <p id="terminal-warning"></p>
+      <label id="terminal-manual" hidden>请逐字输入你在终端画面上看到的本次回显
+        <input id="terminal-echo" type="text" maxlength="512" autocomplete="off" spellcheck="false" />
+      </label>
+      <label><input id="terminal-consent" type="checkbox" />我已核对目标、账号与内容，仅有一个会话，未开启广播，当前没有密码或验证提示。</label>
+      <div class="buttons">
+        <button id="terminal-accept" disabled>确认本次操作</button><button id="terminal-decline">拒绝</button>
+      </div>
+      <output id="terminal-feedback" role="status"></output>
+    </section>
     <!-- Selection is entirely local to this popup. The agent cannot provide a path. -->
     <section class="panel" id="file-panel" hidden>
       <strong>一次性文件授权</strong>
@@ -68,6 +83,7 @@
     <div id="msg" class="msg"></div>
     <script src="popup.js"></script>
     <script src="files-popup.js"></script>
+    <script src="terminal-popup.js"></script>
     <script src="site-popup.js"></script>
   </body>
 </html>

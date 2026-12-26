@@ -55,9 +55,11 @@ async function runTerminal(cmd,tab){
   if(cmd.operation==="inspect")return inspectTerminal(cmd,tab);
   if(cmd.operation==="bind")return bindTerminal(cmd,tab);
   if(cmd.operation==="read")return readTerminal(cmd,tab);
+  if(cmd.operation==="prepare")return prepareTerminal(cmd,tab);
+  if(cmd.operation==="send")return sendTerminal(cmd,tab);
   if(cmd.operation==="status"){
     const {binding,view}=await checkedTerminal(cmd,tab);
-    return {...bindingSummary(binding,view),valid:true};
+    return {...bindingSummary(binding,view),...terminalReviewStatus(binding),valid:true};
   }
   throw Error("INVALID_ARGUMENT: 未知终端操作");
 }
@@ -71,12 +73,17 @@ cleanupHooks.add((id,reason)=>{
 // A terminal output grant covers only the dedicated bounded, redacting read. A generic extract could include secrets.
 function terminalBoundary(cmd,tab){
   if(!terminalPages.has(tab.id) && !publicTabLocation(tab).redacted)return;
+  if(["click","type","key","check","select","hover","scroll","drag","evaluate","file","download"].includes(cmd.action))
+    throw Error("TERMINAL_REVIEW_REQUIRED: 请通过终端专用确认流程操作");
   if(["readPage","extract","snapshot","observe","events","screenshot"].includes(cmd.action) ||
      (cmd.action==="wait" && (cmd.contains!==undefined || cmd.strict || !/^(iframe|body|html)$/.test(cmd.selector))))
     throw Error("TERMINAL_READ_REQUIRED: 使用已授权的终端专用读取");
 }
 function expireTerminalBindings(){
-  for(const [id,b] of terminalBindings)if(b.expiresAt<=Date.now())terminalBindings.delete(id);
+  for(const [id,b] of terminalBindings){
+    if(b.expiresAt<=Date.now())terminalBindings.delete(id);
+    else expireTerminalReview(b);
+  }
 }
 
 // Only read UI identity indicators. Do not inspect transport traffic, credentials or terminal history.
@@ -109,6 +116,13 @@ function terminalIdentity(origin){
   const asset=assets[0] || params.get("login_to"),account=accounts[0] || params.get("login_account");
   const ids=globalThis.__dshTerminalIds ??= {map:new WeakMap(),seq:0};
   const nodeKey=el=>{if(!el)return 0;if(!ids.map.has(el))ids.map.set(el,++ids.seq);return ids.map.get(el);};
+  // Pointer events on the helper textarea are deliberately disabled by xterm.
+  // Check the visible terminal surface and the active frame instead of focusing it programmatically.
+  const box=screen.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;
+  const rect=frame?.getBoundingClientRect();
+  const clear=!!root.contains(document.elementFromPoint(x,y)) && (!frame ||
+    (Math.abs(rect.width-frame.offsetWidth)<1 && Math.abs(rect.height-frame.offsetHeight)<1 &&
+     host.elementFromPoint(rect.x+frame.clientLeft+x,rect.y+frame.clientTop+y)===frame));
   const focus=!!input && document.activeElement===input && document.hasFocus() && (!frame || host.activeElement===frame);
   const label=(selected[0]?.innerText || frame?.getAttribute("title") || "").trim().slice(0,128);
   const validId=s=>typeof s==="string" && !!s.trim() && s.length<=160 && !/[\x00-\x1f]/.test(s);
@@ -117,7 +131,7 @@ function terminalIdentity(origin){
   const hint=s=>validId(s)?"…"+s.slice(-6):"未知";
   return {identity:[asset,account,sessions[0],params.get("login_to"),params.get("login_account"),label,
     nodeKey(root),nodeKey(screen),nodeKey(input),location.pathname,top.location.pathname],
-    hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,
+    hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,clear,
     broadcastOff:!!host.querySelector('[data-broadcast="off"],[data-broadcast="false"],[data-broadcast="0"]'),
     input:!!input && !input.readOnly && !input.disabled,hasFrame:!!frame};
 }
@@ -150,6 +164,9 @@ async function measureTerminal(cmd,tab,b){
   return {view,fingerprint};
 }
 async function bindTerminal(cmd,tab){
+  const old=terminalBindings.get(tab.id);
+  if(old && old.expiresAt>Date.now() && (old.review || old.sending || old.delivery))
+    throw Error("TERMINAL_REVIEW_PENDING: 有待确认的终端输入");
   if(!Number.isInteger(cmd.frameId)||!cmd.documentId||!cmd.topDocumentId)throw Error("INVALID_ARGUMENT: 先检查终端，提供框架及两个文档标识");
   const b={id:crypto.randomUUID(),tabId:tab.id,owner:cmd.owner,leaseId:cmd.leaseId,epoch:tabGeneration(tab.id),
     origin:siteOrigin(tab.url),frameId:cmd.frameId,documentId:cmd.documentId,topDocumentId:cmd.topDocumentId,
