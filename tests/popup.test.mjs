@@ -95,3 +95,20 @@ test("activation failure remains visible and does not mark the feature enabled",
   assert.match(view.element("dialog-status").textContent,/fixture activation failed/);
   assert.equal(view.requests(),0);
 });
+
+test("standard downloads are optional and only a real popup gesture can request or remove them",async()=>{
+  assert.deepEqual(productionManifest.optional_permissions,["downloads"]);
+  assert.ok(!productionManifest.permissions.includes("downloads"));
+  const nodes={},calls=[];let enabled=false,allow=false;
+  const get=id=>nodes[id]??={addEventListener(){}};
+  const permissions={contains:async()=>enabled,request:async p=>{calls.push("request:"+p.permissions);return enabled=allow;},
+    remove:async p=>{calls.push("remove:"+p.permissions);enabled=false;return true;}};
+  const context=vm.createContext({$:get,chrome:{permissions},document:{addEventListener(){}}});
+  vm.runInContext(readFileSync(new URL("../extension/files-popup.js",import.meta.url),"utf8"),context);
+  await new Promise(resolve=>setImmediate(resolve));
+  const click=isTrusted=>get("toggle-downloads").onclick({isTrusted});
+  await click(false);assert.deepEqual(calls,[]);
+  await click(true);assert.equal(enabled,false);assert.match(get("download-feedback").textContent,/未授予/);
+  allow=true;await click(true);assert.equal(enabled,true);await click(true);assert.equal(enabled,false);
+  assert.deepEqual(calls,["request:downloads","request:downloads","remove:downloads"]);
+});

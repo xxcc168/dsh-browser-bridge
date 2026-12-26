@@ -123,3 +123,8 @@ h1 {
 .panel button:disabled {opacity:.6;cursor:default}
 .panel .buttons {margin-bottom:6px}
 .panel output[data-error=true] {color:#a22010}
+
+/* Long file and origin labels must stay inside the extension popup. */
+#selected-files {max-width:100%;font-size:12px}
+#file-panel {background:#f6faff;border-color:#b5cae1}
+#file-target,#file-names {margin:7px 0;white-space:pre-wrap}

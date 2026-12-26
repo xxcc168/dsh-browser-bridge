@@ -61,7 +61,7 @@ export async function main(argv=process.argv.slice(2)) {
     // Preserve the legacy shot message and return a reusable coordinate basis for enhanced captures.
     if(result.image) {
       const imagePath=saveImage(result.image,cmd==="shot"?rest[1]:undefined);
-      console.log(result.data?.basis?JSON.stringify({...result.data,imagePath}):"已保存: "+imagePath);
+      console.log(result.data?.mode?JSON.stringify({...result.data,imagePath}):"已保存: "+imagePath);
     }else console.log(result.content);
   } finally {client.close();}
 }

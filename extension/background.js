@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -129,7 +129,7 @@ async function handleMessage(sock, raw) {
   }
   const response = await entry.promise;
   // Keep the replay fence, never a second copy of a transient event stream.
-  if(["events","snapshot","screenshot"].includes(msg.command.action))
+  if(["events","snapshot","screenshot","download"].includes(msg.command.action))
     entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 仅保留请求状态，不缓存临时数据"});
   if(msg.command.action==="screenshot" && response.ok) {
     try{return await sendImage(sock,msg,response.data,captureEpoch);}
@@ -188,8 +188,14 @@ async function runCommand(cmd,marked=false) {
   trackSite(tab);
   checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
   if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
+  // A download must be causally scoped to an explicitly marked click, never inferred from recent files.
+  if(!marked && cmd.downloadId && cmd.action==="click") {
+    if(cmd.observationId)throw new Error("INVALID_ARGUMENT: 单次点击只能关联一种观测");
+    return executeEnhanced(cmd,tab,{group:"downloads",read:false,
+      run:ctx=>markDownload(ctx,()=>runCommand({...cmd,documentId:ctx.documentId},true))});
+  }
   // Another unrelated write invalidates attribution to an earlier query.
-  if(!marked && !cmd.observationId && ["click","type","evaluate","key","check","select","drag"].includes(cmd.action)) {
+  if(!marked && !cmd.observationId && ["click","type","evaluate","key","check","select","drag","file"].includes(cmd.action)) {
     const journal=observations.get(tabId);if(journal)journal.marker=null;
   }
   // The marker is installed immediately before one authorized action. Never retry via a second path.
@@ -526,6 +532,9 @@ chrome.tabs.onRemoved.addListener(tabId=>{
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   const fromPopup=sender.id===chrome.runtime.id && sender.url===chrome.runtime.getURL("popup.html");
   const fromPage=!fromPopup && sender.id===chrome.runtime.id && sender.tab && sender.frameId===0;
+  if(fromPopup && ["dsb-pending-file","dsb-approve-file","dsb-cancel-file"].includes(msg?.type)) {
+    void filePopup(msg).then(respond,error=>respond({ok:false,error:error.message}));return true;
+  }
   if(fromPopup && ["dsb-get-site","dsb-set-site","dsb-resume-debugger"].includes(msg?.type)) {
     void sitePopup(msg).then(respond,error=>respond({ok:false,error:error.message}));return true;
   }

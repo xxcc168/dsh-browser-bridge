@@ -20,7 +20,7 @@ const pending=new Map(), records=new Map(), controlRequests=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag","viewport","file","download"]);
 const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events","snapshot"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
@@ -93,7 +93,7 @@ wss.on("connection",sock=>{
       else {
         const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
-        const uncertain=WRITE_ACTIONS.has(request.action) && (["INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
+        const uncertain=WRITE_ACTIONS.has(request.action) && (["FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
           (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
         request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }
@@ -477,9 +477,10 @@ const server=http.createServer(async(req,res)=>{
       // Response close means the caller no longer wants a queued operation.
       res.on("close",()=>{if(!res.writableEnded) controller.abort();});
       const timeout=setTimeout(()=>controller.abort(),Math.max(1,effectiveDeadline-Date.now()));
+      const statusOnly=["file","download"].includes(action) && params.operation==="status";
       const task=()=>action==="batch"?batch(params,ctx):perform(action,params,ctx);
       // A modal can suspend the FIFO head. Only its lease-bound, ID-checked explicit recovery bypasses it.
-      record.promise=Promise.resolve(lease?.ready).then(()=>{record.admittedAt=Date.now();return WRITE_ACTIONS.has(action) && action!=="dialoghandle"?enqueueWrite(task,ctx):task();})
+      record.promise=Promise.resolve(lease?.ready).then(()=>{record.admittedAt=Date.now();return WRITE_ACTIONS.has(action) && !statusOnly && action!=="dialoghandle"?enqueueWrite(task,ctx):task();})
         .then(result=>{
           record.result=result;
           record.state=result?.ok===false?(result.state || "failed"):"succeeded";
@@ -501,7 +502,7 @@ const server=http.createServer(async(req,res)=>{
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
     res.setHeader("X-DSH-Request-Id",requestId);
     // A journal is available only through an active same-document lease in the worker.
-    if(["events","snapshot","screenshot"].includes(action) && !record.error) {
+    if(["events","snapshot","screenshot","download"].includes(action) && !record.error) {
       record.transient=true;record.result={retained:false,cursor:data.cursor,
         ...(action==="screenshot"?{tabId,imageAvailable:false,width:data.width,height:data.height,bytes:data.bytes,parts:data.parts}:{} )};
     }

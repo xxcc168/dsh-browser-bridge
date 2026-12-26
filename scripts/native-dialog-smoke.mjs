@@ -53,8 +53,15 @@ try {
     env:{...process.env,DSH_BRIDGE_PORT:String(port),DSH_BRIDGE_TOKEN:"",DSH_BRIDGE_TIMEOUT:"30000"},stdio:"ignore"});
   await until(async()=>{try{return (await fetch(base+"/api/status")).ok;}catch{return false;}},"isolated bridge");
   cpSync(join(root,"extension"),extensionPath,{recursive:true});
-  // Load the production manifest unchanged so unsupported permissions cannot be hidden by the test.
+  // Default runs always use the production manifest unchanged.
   const manifest=JSON.parse(readFileSync(join(extensionPath,"manifest.json"),"utf8"));
+  assert.ok(manifest.optional_permissions.includes("downloads") && !manifest.permissions.includes("downloads"));
+  if(process.env.DSH_TEST_DOWNLOAD_RECORDS) {
+    // Separate, disposable granted-permission fixture. No real permission toggle or user profile is touched.
+    manifest.permissions.push("downloads");manifest.optional_permissions=[];
+    writeFileSync(join(extensionPath,"manifest.json"),JSON.stringify(manifest));
+    console.log("TEST VARIANT: downloads pre-granted solely inside the disposable fixture");
+  }
   const workerPath=join(extensionPath,"background.js");
   // Set the isolated URL before worker startup; never connect this copy to the user's port 8765.
   writeFileSync(workerPath,readFileSync(workerPath,"utf8").replace('"ws://127.0.0.1:8765/ws"',JSON.stringify("ws://127.0.0.1:"+port+"/ws")));
@@ -112,7 +119,7 @@ try {
   assert.equal(activation.enabled,true,activation.status);
   assert.deepEqual(await workerEval("chrome.runtime.getManifest().permissions"),manifest.permissions);
   assert.equal(await workerEval("chrome.permissions.contains({permissions:['debugger']})"),true);
-  console.log("PASS real popup activation: unmodified manifest, trusted click, debugger permission present");
+  console.log("PASS real popup activation: trusted click, debugger permission present");
   await connection.send("Target.closeTarget",{targetId:popupTarget});
   await until(async()=>{const state=await (await fetch(base+"/api/status")).json();return state.connected;},"isolated extension connection");
   // Run the unmodified live MCP workflow against this disposable browser, never the user's shared bridge.

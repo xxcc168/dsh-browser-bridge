@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import {fileHtml,downloaded,verifyFiles} from "./file-scenarios.mjs";
 import {captureHtml,verifyCapture} from "./capture-scenarios.mjs";
 import {inputHtml,verifyInputs} from "./input-scenarios.mjs";
 import {once} from "node:events";
@@ -54,8 +55,21 @@ async function verifyQueries(env) {
 export async function verifyEnhancements(env) {
   let count=0;
   const server=http.createServer((req,res)=>{
+    if(req.url.startsWith("/paired-download?")){
+      // Force two requests to overlap without mixing unrelated browser traffic into the test.
+      setTimeout(()=>{
+        res.writeHead(200,{"Content-Type":"text/plain","Content-Disposition":'attachment; filename="paired.txt"',
+          "Content-Length":Buffer.byteLength(downloaded)});
+        res.end(downloaded);
+      },400);return;
+    }
+    if(req.url.startsWith("/local-download?")){
+      res.writeHead(200,{"Content-Type":"text/plain","Content-Disposition":'attachment; filename="dsh-download.txt"',
+        "Content-Length":Buffer.byteLength(downloaded)});
+      res.end(downloaded);return;
+    }
     if(req.url.startsWith("/api/query?")){res.writeHead(++count===1?503:200);res.end("RESPONSE_PRIVATE");return;}
-    res.writeHead(200,{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store"});res.end(queryHtml+inputHtml+captureHtml);
+    res.writeHead(200,{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store"});res.end(queryHtml+inputHtml+captureHtml+fileHtml);
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const fixture="http://127.0.0.1:"+server.address().port;
@@ -71,9 +85,12 @@ export async function verifyEnhancements(env) {
       return response.data;
     };
     const context={...env,fixture,tabId,call};
-    await verifyQueries(context);
-    await verifyInputs(context);
-    await verifyCapture({...context,homeTab:env.tabId});
+    if(!process.env.DSH_TEST_DOWNLOAD_RECORDS) {
+      await verifyQueries(context);
+      await verifyInputs(context);
+      await verifyCapture({...context,homeTab:env.tabId});
+    }
+    await verifyFiles(context);
   } finally {
     if(tabId)await env.workerEval("chrome.tabs.remove("+tabId+").then(()=>true)").catch(()=>{});
     server.closeAllConnections();server.close();

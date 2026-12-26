@@ -45,10 +45,29 @@
       </div>
       <output id="site-feedback" role="status"></output>
     </details>
+    <!-- Selection is entirely local to this popup. The agent cannot provide a path. -->
+    <section class="panel" id="file-panel" hidden>
+      <strong>一次性文件授权</strong>
+      <p id="file-target"></p><p id="file-names"></p>
+      <input id="selected-files" type="file" />
+      <label><input id="confirm-files" type="checkbox" />我已核对目标和文件，同意本次选入。网页可能立即上传。</label>
+      <div class="buttons">
+        <button id="approve-files">确认所选文件</button>
+        <button id="cancel-files">取消请求</button>
+      </div>
+      <output id="file-feedback" role="status"></output>
+    </section>
+    <details class="panel">
+      <summary>标准下载记录（可选权限）</summary>
+      <p>仅在当前任务唯一匹配已完成记录时返回完整落盘路径，其中可能含用户名。关闭后只报告页面信号。</p>
+      <div class="buttons"><button id="toggle-downloads">检查权限</button></div>
+      <output id="download-feedback" role="status"></output>
+    </details>
     <div class="section-title">当前标签页（点击切换）</div>
     <ul id="tab-list"></ul>
     <div id="msg" class="msg"></div>
     <script src="popup.js"></script>
+    <script src="files-popup.js"></script>
     <script src="site-popup.js"></script>
   </body>
 </html>

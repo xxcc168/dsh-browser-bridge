@@ -88,17 +88,24 @@ async function capturePageImage(ctx) {
     throw new Error("IMAGE_TOO_LARGE: 请改用 clip 或 full 的 tileHeight 和 offset 分区读取");
   const token=await ctx.acquire("capture");
   try {
-    const beyond=cmd.mode!=="background";
     const data=await composeImage(ctx,token,clip);
     const {width,height,bytes}=pngDimensions(data);
     if(bytes>maxBytes || width*height>maxPixels)throw new Error("IMAGE_TOO_LARGE: 请降低尺寸或按区域截图");
     if(Math.abs(width-clip.width*before.dpr)>2 || Math.abs(height-clip.height*before.dpr)>2)
       throw new Error("CAPTURE_SIZE_MISMATCH: 渲染尺寸与请求区域不一致");
-    const after=await ctx.inject(pageMetrics);
-    if(!sameBasis(before,after) || (beyond && (after.contentHeight!==before.contentHeight || after.contentWidth!==before.contentWidth)))
-      throw new Error("STALE_COORDINATES: 页面滚动、缩放或内容尺寸已变化");
-    const basis=storeBasis(ctx,after,{width,height,left:clip.x,top:clip.y,cssWidth:clip.width,cssHeight:clip.height});
-    return {tabId:id,documentId:ctx.documentId,mode:cmd.mode,focused:false,bytes,width,height,basis,nextOffset,
+    // Chromium may briefly retain its internal clip viewport after the PNG is ready.
+    // Re-read layout only. Never repeat the capture, move the tab or accept a changed coordinate basis.
+    let after=await ctx.inject(pageMetrics);
+    // A file picker or scrollbar may reflow below a fixed clip. Full captures require a stable
+    // document extent. For a fixed region, check its containment as well as the entire viewport basis.
+    const extentChanged=()=>after.contentHeight!==before.contentHeight || after.contentWidth!==before.contentWidth;
+    const stable=()=>sameBasis(before,after) && (cmd.mode!=="full" || !extentChanged()) &&
+      clip.x+clip.width<=after.contentWidth+1 && clip.y+clip.height<=after.contentHeight+1;
+    for(let poll=0;poll<6 && !stable();poll++){await inputPause(60);after=await ctx.inject(pageMetrics);}
+    if(!stable())throw new Error("STALE_COORDINATES: 页面滚动、缩放或内容尺寸已变化 "+JSON.stringify({before,after}));
+    if(extentChanged())coordinateBases.delete(id);
+    const basis=extentChanged()?null:storeBasis(ctx,after,{width,height,left:clip.x,top:clip.y,cssWidth:clip.width,cssHeight:clip.height});
+    return {tabId:id,documentId:ctx.documentId,mode:cmd.mode,focused:false,bytes,width,height,basis,nextOffset,contentSizeChanged:extentChanged(),
       truncated:nextOffset!==null,dataUrl:"data:image/png;base64,"+data};
   }finally{await releaseDebugger(token);}
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -493,6 +493,11 @@
             "minimum": 0,
             "maximum": 100000,
             "description": "起点纵坐标"
+          },
+          "downloadId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的下载观测标识"
           }
         },
         "required": [
@@ -1568,6 +1573,11 @@
                 "strict": {
                   "type": "boolean",
                   "description": "严格等待唯一、可见、未遮挡且位置稳定的 CSS 控件，不滚动"
+                },
+                "downloadId": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "当前任务和文档的下载观测标识"
                 }
               },
               "required": [
@@ -2329,6 +2339,159 @@
         "additionalProperties": false
       },
       "action": "viewport",
+      "concurrencySafe": false,
+      "sideEffects": "write",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_file",
+      "title": "请求用户选择并一次性放入文件",
+      "description": "仅接收扩展弹窗选定并确认的普通文件。request 后核对 fileId，再 apply。选入可能自动上传，控件验证不表示上传成功。禁止传本地路径。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "request",
+              "status",
+              "apply",
+              "cancel",
+              "clear"
+            ],
+            "description": "申请、查询、应用一次、取消未选入请求或清空己方选择"
+          },
+          "selector": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "request 的唯一 input[type=file] CSS"
+          },
+          "fileId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "弹窗一次性授权请求标识"
+          },
+          "expectedNames": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 240,
+              "description": "文件名，不含路径"
+            },
+            "description": "可选的文件名清单，顺序一致",
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "file",
+      "concurrencySafe": false,
+      "sideEffects": "write",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_download",
+      "title": "核对本次下载",
+      "description": "start 指定来源路径，把 downloadId 传给本次 browser_click，再用 status 核验。启用可选 downloads 权限并唯一匹配已完成记录时返回完整路径。绝不自动打开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "start",
+              "status",
+              "stop"
+            ],
+            "description": "开始、查询或结束观测"
+          },
+          "downloadId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前任务和文档的下载观测标识"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "start 时必须提供同站下载路径，不含来源和查询串"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "download",
       "concurrencySafe": false,
       "sideEffects": "write",
       "timeoutMs": 60000
