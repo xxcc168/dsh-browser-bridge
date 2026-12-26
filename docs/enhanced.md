@@ -52,7 +52,7 @@
 在站点权限里勾选所需能力。快照和严格等待使用「可访问性快照」。增强输入、编辑器和拖动需要「浏览器输入与拖动」，引用和角色定位同时需要快照授权。
 
 - `browser_snapshot` 遍历顶层文档的语义候选，先按 `root`、`depth` 和可见性缩小范围，再对单页候选读取 Chrome 的角色和可访问名称。默认 48 个候选，最多 96 个。`offset` 按候选计，不按匹配数计。`truncated` 时用 `nextOffset` 或缩小范围。忽略密码控件、控制条、iframe 和封闭组件，不返回控件值。引用与坐标基准最长 60 秒，在新快照、换页、停止、换任务或调试中断后重新获取。
-- `browser_click`、`browser_hover`、`browser_type` 和 `browser_key` 可选 `mode=trusted`。优先使用唯一 CSS、`ref`，或 `root` 下的 `role` 与 `name`。选择一种定位方式，视需要传 `documentId` 和 `expectedUrl`。滚动后重测并检查遮挡、禁用、焦点和控制条。快照坐标用 `basisId` 和视口 CSS 像素 `x/y`，滚动或缩放后须刷新。`browser_wait` 用 `strict=true` 检查唯一、可见、启用且位置稳定的 CSS 目标，不滚动。增强能力仅覆盖顶层文档，不提供任意调试指令或浏览器、系统级快捷键。
+- `browser_click`、`browser_hover`、`browser_type` 和 `browser_key` 可选 `mode=trusted`。优先使用唯一 CSS、`ref`，或 `root` 下的 `role` 与 `name`。选择一种定位方式，视需要传 `documentId` 和 `expectedUrl`。滚动后重测并检查遮挡、禁用、焦点和控制条。快照坐标用 `basisId` 和视口 CSS 像素 `x/y`，滚动或缩放后须刷新。`browser_wait` 用 `strict=true` 检查唯一、可见、启用且位置稳定的 CSS 目标，不滚动。同源子页支持 CSS 定位的可信点击、悬停、输入和按键，需提供 `frameId` 及对应的 `documentId`。快照、引用和拖动仍限顶层。JumpServer 的输入和读屏使用[终端专用流程](terminal.md)。不提供任意调试指令或系统级快捷键。
 - 普通输入验证最终值。`browser_type` 指定 `editor=ace`、`monaco` 或 `auto` 和唯一编辑器根节点时直接调用页面已有模型 API 替换全文，回读同一模型后给出 `verification=editor_model`。缺少接口、多个实例、只读或回读不符会停止。旧式隐藏缓冲区只给 `verified=false`。仓库测试使用本地接口夹具，真实编辑器的版本、撤销栈、业务回调仍需专项验收。
 - `browser_drag` 提供起点和 `dx/dy`、`toSelector` 或基准内的 `toX/toY`。移动按最多 24 步发送，真实浏览器可能合并移动事件。可用 `verifySelector`、`verifyAttribute` 和 `expectedValue` 校验终点。没有终点判据时不报已验证。中断后只尝试释放，释放不明需人工检查，不能自动重拖。
 

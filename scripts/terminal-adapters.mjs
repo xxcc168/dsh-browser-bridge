@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
+import {randomUUID} from "node:crypto";
+import {dirname,join} from "node:path";
+import {readFileSync} from "node:fs";
+import {promisify} from "node:util";
+import {apply} from "../lib/index.js";
+
+const exec=promisify(execFile);
+// Exercise the actual public API. An isolated fixture never reuses an ambient bridge URL or task.
+export async function verifyTerminalAdapters({base,origin,root,env,until,popup,temporary}){
+  for(const url of [base,origin]){
+    assert.equal(new URL(url).hostname,"127.0.0.1");
+    assert.ok(new URL(url).port && new URL(url).port!=="8765");
+  }
+  const registry=new Map(),dispose=[],agent={};
+  const saved={DSH_BRIDGE_URL:process.env.DSH_BRIDGE_URL,DSH_BRIDGE_TOKEN:process.env.DSH_BRIDGE_TOKEN};
+  try{
+    // BridgeClient resolves both values synchronously when the DSH host registers the tools.
+    process.env.DSH_BRIDGE_URL=base;process.env.DSH_BRIDGE_TOKEN="";
+    apply({tools:{register:t=>registry.set(t.name,t)},on:(name,fn)=>{if(name==="dispose")dispose.push(fn);}},
+      {autoStart:false,port:Number(new URL(base).port),requestTimeoutMs:15000,bridgeDir:""});
+  }finally{
+    for(const [k,v] of Object.entries(saved))if(v===undefined)delete process.env[k];else process.env[k]=v;
+  }
+  const dsh=async(tool,args={})=>JSON.parse((await registry.get("browser_"+tool).execute(args,{agent})).content);
+  // Both adapters must write a requested PNG into the disposable output directory only.
+  const directory=join(temporary,"adapter-images");
+  const cliEnv={...env,DSH_AGENT_ID:randomUUID(),DSH_BRIDGE_ARTIFACT_DIR:directory};
+  const cli=async(tool,args={})=>{
+    const {stdout}=await exec(process.execPath,[join(root,"examples","cli.mjs"),"call",tool,JSON.stringify(args)],
+      {env:cliEnv,cwd:root,windowsHide:true,timeout:20000});
+    return JSON.parse(stdout);
+  };
+  const originalDirectory=process.env.DSH_BRIDGE_ARTIFACT_DIR;
+  try{
+    process.env.DSH_BRIDGE_ARTIFACT_DIR=directory;
+    assert.equal(registry.size,35);
+    for(const [name,call] of [["DSH",dsh],["CLI",cli]]){
+      const status=await call("status");
+      assert.equal(status.adapterVersion,"2.1.0");assert.ok(status.negotiatedCapabilities.includes("terminal-v1"));
+      const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
+      try{
+        const step=(operation,args={})=>call("terminal",{operation,tabId,...args});
+        await call("wait",{tabId,selector:"iframe",state:"visible",timeout:5000});
+        const inspect=await until(async()=>{const s=await step("inspect");return s.terminals.length===1&&s;},name+" inspect");
+        assert.equal(inspect.kind,"jumpserver-luna");assert.equal(inspect.contentRead,false);
+        const {frameId,documentId}=inspect.terminals[0];
+        const bind=await step("bind",{frameId,documentId,topDocumentId:inspect.documentId});
+        const state=await step("status",{bindingId:bind.bindingId});
+        assert.equal(state.valid,true);assert.equal(state.identityConfirmed,true);
+        assert.doesNotMatch(JSON.stringify([inspect,bind,state]),/PRIVATE|login_to|login_account|token=/);
+        await assert.rejects(step("read",{bindingId:bind.bindingId}),/SITE_PERMISSION_REQUIRED/);
+        await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalVision","capture"],"lease"));
+        await call("activate",{tabId});
+        const {bindingId}=await step("bind",{frameId,documentId,topDocumentId:inspect.documentId});
+        assert.equal((await step("read",{bindingId})).state,"unavailable");
+        const image=await step("vision",{bindingId,includeImage:true,recognize:false,region:{x:1,y:1,width:120,height:60}});
+        assert.equal(dirname(image.imagePath),directory);
+        const bytes=readFileSync(image.imagePath);
+        assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+        assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[120,60]);
+        assert.doesNotMatch(JSON.stringify(image),/iVBOR|data:image|PRIVATE/);
+        await assert.rejects(step("prepare",{bindingId,intent:"text",text:"no grant"}),/SITE_PERMISSION_REQUIRED/);
+      }finally{await call("close",{tabId});}
+      console.log("PASS G8 · "+name+" 2.1.0, inspect, bind, status, input denied, PNG bytes verified and close");
+    }
+  }finally{
+    if(originalDirectory===undefined)delete process.env.DSH_BRIDGE_ARTIFACT_DIR;
+    else process.env.DSH_BRIDGE_ARTIFACT_DIR=originalDirectory;
+    for(const close of dispose)await close();
+  }
+}
+
+// Time the end-to-end call on a warm local connection, excluding human review and browser startup.
+export async function sampleLatency(count,probe){
+  const samples=[];
+  for(let i=0;i<count;i++){
+    const before=performance.now();
+    await probe();
+    samples.push(performance.now()-before);
+  }
+  samples.sort((a,b)=>a-b);
+  const quantile=q=>Number(samples[Math.ceil(q*count)-1].toFixed(1));
+  return {n:count,medianMs:quantile(.5),p95Ms:quantile(.95)};
+}

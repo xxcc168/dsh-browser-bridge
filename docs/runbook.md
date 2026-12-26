@@ -57,7 +57,9 @@ bridge 的时间配置需使用正整数毫秒，修改后重启服务；不要�
 
 ### 运行版本核验与控制保持
 
-包、锁文件、工具 manifest、Chrome manifest 的源码版本统一为 2.0.0。任务空闲时再升级：重启 bridge、重载扩展，并重连所用宿主的 MCP/DSH 适配器。`browser_status` 应显示三端 2.0.0、`versionsMatch=true` 和 `taskWindowAvailable=true`。只修改磁盘或只重启一端不会完成升级。
+包、锁文件、工具 manifest、Chrome manifest 的源码版本统一为 2.1.0。任务空闲时再升级：重启 bridge、重载扩展，并重连所用宿主的 MCP/DSH 适配器。`browser_status` 应显示三端 2.1.0、`versionsMatch=true` 和 `taskWindowAvailable=true`。只修改磁盘或只重启一端不会完成升级。
+
+网页终端还要核对工具列表包含 `browser_terminal`，并在 `negotiatedCapabilities` 中检查 `terminal-v1`、`frame-input-v1`、`terminal-read-v1`、`terminal-input-v1`、`terminal-vision-v1`。若仍只列出 34 项工具，重连对应适配器后再检查。已打开的旧会话可能缓存旧列表。重连期间不得补发执行状态不明的输入。见[授权与恢复](terminal.md)。
 
 controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=20000。延长保持不会把每次工具请求改成五分钟，也不允许续租无限延长空闲占用或移交未结束的脚本。
 
@@ -71,7 +73,7 @@ controlPolicy 集中定义 leaseMs=300000、idleMs=300000、renewIntervalMs=2000
 
 若点击启用出现 `Only permissions specified in the manifest may be requested`，先检查是否仍运行旧扩展清单或代码。当前版本在清单中声明 debugger 必需权限，只在标准下载记录功能上使用可选权限。历史原因见 [CHANGELOG](../CHANGELOG.md#原生弹窗开发修订)。
 
-在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 2.0.0，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
+在 `chrome://extensions/` 对路径为本仓库 `extension/` 的 DSH Browser Bridge 点击“重新加载”，由用户检查并确认 Chrome 如有出现的权限提示，确认扩展版本为当前 2.1.0，再打开弹出页点击“启用原生弹窗识别”。默认开关仍为关闭；若运行清单/权限未更新，弹出页会禁用启用按钮并提示重新加载。
 
 `npm run test:native-browser` 使用不改写权限的原始 manifest，先通过真实 popup 点击验证启用，再验证页面控制条的真实鼠标/键盘折叠、仅圆点和展开按钮的折叠态、拖动阈值、展开后停止/允许、续租保留、窄窗口及长任务名边界，并验证原生空白 alert、confirm、prompt、beforeunload 与停止控制，避免测试临时添加 debugger 掩盖生产授权错误。隔离运行的控制条截图保存在本次临时目录，退出时清理。截图和调试输入仅针对隔离浏览器的本地测试页。
 

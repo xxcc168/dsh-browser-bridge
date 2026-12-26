@@ -38,13 +38,16 @@ function screenText(raw){
 async function terminalScreen(cmd,tab,binding){
   checkSite(tab.id,tab.url,true,"terminalRead");
   const snapshot=screenText(await terminalInject(binding,visibleTerminalRows));
-  await checkedTerminal(cmd,tab);
+  const {view}=await checkedTerminal(cmd,tab);
+  if(!view.clear)throw Error("TERMINAL_REGION_OBSCURED");
   checkSite(tab.id,tab.url,true,"terminalRead");
   return snapshot;
 }
 async function readTerminal(cmd,tab){
   checkSite(tab.id,tab.url,true,"terminalRead");
-  const {binding:b}=await checkedTerminal(cmd,tab);
+  const {binding:b,view}=await checkedTerminal(cmd,tab);
+  // A visible child may be fully behind a parent dialog. Refuse before obtaining its output.
+  if(!view.clear)throw Error("TERMINAL_REGION_OBSCURED");
   const prior=cmd.cursor!==undefined?b.lastRead:null;
   if(cmd.cursor!==undefined && (!prior || prior.cursor!==cmd.cursor))throw Error("TERMINAL_CURSOR_EXPIRED");
   const max=cmd.maxText??4096;

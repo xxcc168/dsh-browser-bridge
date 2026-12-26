@@ -66,6 +66,13 @@ try {
   for(const path of [extension.background.service_worker,extension.action.default_popup,...Object.values(extension.icons)]) {
     assert.ok(existsSync(new URL("./extension/"+path,import.meta.url)),"Missing extension resource: "+path);
   }
+  // A shipped package must contain the on-device recognizer and negotiate every terminal capability.
+  for(const file of ["terminal-ocr.ps1","terminal-ocr.cjs"])
+    assert.ok(existsSync(new URL("./bridge/"+file,import.meta.url)),"Missing local OCR asset");
+  for(const operation of ["inspect","read","prepare","file","download","vision"]){
+    const flags=features.requirements("terminal",{operation});
+    assert.ok(flags.includes("terminal-v1") && flags.every(flag=>features.capabilities.includes(flag)));
+  }
   const batch=manifest.tools.find(t=>t.name==="browser_batch").inputSchema;
   assert.throws(()=>validate(batch,{tabId:1,steps:[]}),/INVALID_ARGUMENT/);
   console.log(JSON.stringify({manifestTools:names.length,dshRegistrations:registrations.length,cliTools:CLI_TOOLS.length,

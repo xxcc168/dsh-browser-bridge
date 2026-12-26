@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {worker} from "./worker-fixture.mjs";
-import {BridgeClient} from "../lib/runtime.js";
+import {BridgeClient,manifest,validate} from "../lib/runtime.js";
 
 // An old peer must reject the entire operation before acquiring any tab.
 test("terminal inspection negotiates its capability before taking control",async()=>{
@@ -69,4 +69,16 @@ test("terminal input requires a separate grant and a single printable line",asyn
     await assert.rejects(prepare(text),/TERMINAL_TEXT_REJECTED/);
   await assert.rejects(prepare("普通测试"),/TERMINAL_BINDING_EXPIRED/);
   assert.equal(await w.popup({type:"dsb-terminal-approve"},"content.js"),null);
+});
+
+// Upgrade visibility is a public contract: old guests must not be mistaken for the complete terminal release.
+test("2.1.0 advertises the complete terminal contract and bounded recognition coordinates",()=>{
+  assert.equal(manifest.version,"2.1.0");
+  const spec=manifest.tools.find(t=>t.name==="browser_terminal");
+  assert.deepEqual(spec.inputSchema.properties.operation.enum,["inspect","bind","status","read","prepare","send","file","download","vision"]);
+  assert.equal(spec.concurrencySafe,false);
+  const region={x:0,y:0,width:128,height:96};
+  validate(spec.inputSchema,{tabId:1,operation:"vision",region});
+  assert.throws(()=>validate(spec.inputSchema,{tabId:1,operation:"vision",region:{...region,x:-1}}),/INVALID_ARGUMENT/);
+  assert.throws(()=>validate(spec.inputSchema,{tabId:1,operation:"file",path:"forbidden"}),/INVALID_ARGUMENT/);
 });

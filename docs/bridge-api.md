@@ -1,6 +1,6 @@
 # Bridge 协议 3
 
-适用于 bridge/扩展 2.0.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
+适用于 bridge/扩展 2.1.0。HTTP 默认仅监听 127.0.0.1:8765。请求路径与租约/队列关系见 [架构说明](architecture.md)，历史验收证据见 [发布验收记录](2026-09-30-release-validation.md)。运行中的扩展或服务更新后，仍应重新运行本地 /test 验收，不能用历史结果代替当前验证。
 
 ## 请求与错误
 
@@ -123,7 +123,11 @@ GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn
 | `viewport` | `operation=measure/set/reset` | `viewport-v1` |
 | `file` | `operation=request/status/apply/cancel/clear` | `files-v1` |
 | `download` | `operation=start/status/stop` | `downloads-v1` |
+| 同源子页 `click/type/key/hover` | `mode=trusted`、CSS、`frameId` 与 `documentId` | `input-v1`、`frame-input-v1` |
+| `terminal` | `inspect/bind/status/read/prepare/send/file/download/vision` | `terminal-v1`，其他授权见[终端指南](terminal.md) |
 | `POST /api/tabs` 的 `temporary` 和 `POST /api/sessions` 的 `keep/finish` | 临时标记、交付、结束 | `handoff-v1` |
+
+`POST /api/tabs/:id/terminal` 通过 `operation` 区分操作。所有请求串行，弹窗确认期间无需占用队列。每一步使用新的 `requestId`。状态查询仅保留元数据，重复原请求会得到 `RESULT_NOT_RETAINED`。不得自动重发、改用通用操作或调用内部图像确认接口。
 
 `POST /api/sessions` 新增 `action=keep`（指定 `tabId` 和 `sessionId`）及 `action=finish`（任务级，可附 `closeTemporary` 和 `keepTabIds`）。结束操作使用 `X-DSH-Request-Id`，逐页返回 `tabId`、本次交还的 `sessionId`、`disposition`、`reason` 和 `released`。新会话不会因重复收到旧回执而丢失续租。`TASK_FINISHING` 表示正在收尾，禁止插入新的控制申请。`GET /api/requests/:requestId` 返回 `timing`，含纳入控制、排队和扩展执行阶段。截图、节点、事件和下载记录不缓存原文。已交付的临时结果不可使用旧请求号再次领取。
 
@@ -131,7 +135,7 @@ GET /test 是桥接自带测试页。只在该页进行 type #box → click #btn
 
 ## 搜索与续读
 
-`browser_search` 由适配器组合已有接口完成。使用 `browser_status` 检查 `negotiatedCapabilities` 是否包含 `search-probe-v1`。这项能力用于检测动态验证提示、将标题与实际父链接关联，以及在回收搜索页时校验文档代次。仅核对三端的 2.0.0 版本号无法确认补丁已加载。
+`browser_search` 由适配器组合已有接口完成。使用 `browser_status` 检查 `negotiatedCapabilities` 是否包含 `search-probe-v1`。这项能力用于检测动态验证提示、将标题与实际父链接关联，以及在回收搜索页时校验文档代次。请同时核对三端版本和能力标记。
 
 - 初次搜索只新开一次标签。等待结果期间若切换文档，丢弃之前的片段，最多重新读取三次。检测到原生弹窗、控制撤销或用户停止就终止。初始探测暂时未回应时只轮询控制状态。
 - 识别出访问验证时返回 `SEARCH_VERIFICATION_REQUIRED`，`details` 中有 `tabId`、`engine`、`preserved`、`requiresUserAction` 和 `recovery.resumeTabId`。不传回验证页正文、跳转地址或验证令牌。`recovery.automaticRetryAllowed` 为 `false`。

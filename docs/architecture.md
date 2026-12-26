@@ -23,15 +23,18 @@ CLI      ── examples/cli.mjs ────────┘   校验参数、�
                                       ├─ site-policy.js、handoff.js 管理站点和交接
                                       ├─ debugger-manager.js 复用标签调试会话
                                       ├─ dialogs.js、observation.js、downloads.js 处理事件
+                                      ├─ terminal*.js 管理绑定、回显、确认、终端文件和局部画面
                                       └─ accessibility.js、input.js、capture.js、files.js 执行动作
                                            │
                                            ▼
                                       当前目标标签页
 ```
 
-tools.manifest.json 是 34 个工具名称、参数、动作和调度的单一事实源。三个入口不各自维护另一套工具定义；共同运行逻辑放在 runtime，页面实际执行放在扩展。
+tools.manifest.json 是 35 个工具名称、参数、动作和调度的单一事实源。三个入口不各自维护另一套工具定义；共同运行逻辑放在 runtime，页面实际执行放在扩展。
 
 MCP 与 DSH 原生入口可按配置自启 bridge；CLI 需要已运行的服务。多个适配器可共享一个 bridge，但每个任务仍须有独立身份。同一服务只维护一个有效扩展连接，不支持多个 Chrome 实例共享该连接身份。
+
+`browser_terminal` 共用现有写队列，将申请和实际输入分为两次独立调用。扩展在当前租约内保存一次性确认，桥接服务不保留终端返回正文。局部识别按需启动随包的 Windows OCR 脚本，扩展在返回识别结果前再次核验目标和权限。详见[终端操作指南](terminal.md)。
 
 ## 租约与队列如何配合
 

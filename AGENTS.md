@@ -4,7 +4,7 @@
 
 ## 架构与事实源
 
-- tools.manifest.json：34 个工具的名称、JSON Schema、调度与动作映射。
+- tools.manifest.json：35 个工具的名称、JSON Schema、调度与动作映射。
 - lib/runtime.js：框架无关传输、进程生命周期、输出和搜索。
 - lib/index.js：DSH 注册；examples/mcp-server.mjs：MCP 注册；examples/cli.mjs：CLI。
 - bridge/bridge.js、bridge/control-manager.cjs：HTTP、WebSocket、FIFO、请求缓存、deadline、租约和 batch；bridge/package.json 仅定义 CommonJS 边界，依赖统一在根 package.json。

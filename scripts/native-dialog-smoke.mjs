@@ -107,7 +107,9 @@ acceptance: try {
   if(process.argv.includes("--terminal-only")){
     const {verifyTerminals}=await import("./terminal-scenarios.mjs");
     const popup=fn=>withPopup({connection,worker,until},fn);
-    await verifyTerminals({base,root,popup,workerEval,until,delay,connection,temporary});
+    // V8 usedSize covers the disposable extension worker's isolate, not the entire browser process.
+    const heapUsage=async()=>(await connection.send("Runtime.getHeapUsage",{},sessionId)).usedSize;
+    await verifyTerminals({base,root,popup,workerEval,until,connection,temporary,heapUsage});
     break acceptance;
   }
   // Exercise the real popup's trusted click before any native-dialog fixture or direct storage change.

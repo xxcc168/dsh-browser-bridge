@@ -2,9 +2,9 @@
 (()=>{
   const panel=$("terminal-panel"),consent=$("terminal-consent"),echo=$("terminal-echo");
   const yes=$("terminal-accept"),no=$("terminal-decline"),feedback=$("terminal-feedback");
-  let current,version=0;
+  let current,expiry,version=0;
   const reset=()=>{
-    version++;current=null;panel.hidden=true;consent.checked=false;echo.value="";
+    version++;clearTimeout(expiry);current=null;panel.hidden=true;consent.checked=false;echo.value="";echo.disabled=false;
     feedback.textContent="";delete feedback.dataset.done;yes.disabled=true;no.disabled=true;
     $("terminal-content").textContent="";$("terminal-target").textContent="";
   };
@@ -12,6 +12,11 @@
     yes.disabled=!current || !consent.checked || (current.manual && !echo.value) || current.expiresAt<=Date.now();
   }
   $("site-tab").addEventListener("change",reset);
+  // An operator must transcribe the visible echo. Never accept a pasted request as proof.
+  for(const type of ["paste","drop"])echo.addEventListener(type,event=>event.preventDefault());
+  echo.addEventListener("beforeinput",event=>{
+    if(["insertFromPaste","insertFromDrop","insertFromYank"].includes(event.inputType))event.preventDefault();
+  });
   consent.onchange=enabled;echo.oninput=enabled;
   document.addEventListener("site-loaded",async({detail})=>{
     reset();const ticket=version;
@@ -23,9 +28,11 @@
     current={...scope,approvalId:r.id,manual,expiresAt:r.expiresAt};
     panel.hidden=false;panel.dataset.kind=r.kind;
     $("terminal-title").textContent=({text:"确认发送文字",echo:"画布回显需人工核对",enter:"单独确认回车",key:"确认终端按键",wheel:"确认终端滚轮",download:"确认下载当前终端的文件"})[r.kind];
-    $("terminal-target").textContent=scope.origin+" · 标签 #"+scope.tabId+" · "+(r.agent||"当前任务")+
-      "\n资产 "+r.asset+" · 账号 "+r.account+" · "+r.label;
-    $("terminal-content").textContent=manual?"请直接核对当前终端画面，不要复制请求内容。":r.text;
+    // Page and caller labels cannot add lines or override the visual direction of the approval.
+    const label=value=>String(value??"").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu," ").trim().slice(0,128);
+    $("terminal-target").textContent=scope.origin+"\n标签 #"+scope.tabId+" · "+label(r.agent||"当前任务")+
+      "\n资产 "+label(r.asset)+" · 账号 "+label(r.account)+(r.label?" · "+label(r.label):"");
+    $("terminal-content").textContent=manual?"请看终端画面，逐字录入回显。粘贴和拖放已禁用。":r.text;
     $("terminal-warning").textContent=manual?"不一致时请拒绝。核对后仍需单独批准回车。":
       r.kind==="download"?"仅触发此终端中唯一可见的同站下载链接。":r.kind==="key"?"按键可能中断当前程序或改变输入内容。":r.kind==="wheel"?"滚轮事件可能由远端程序直接处理。":
       r.kind==="enter"?"回车可能立即执行上面的内容。确认前请查看完整命令行。":"只发送文字。某些程序收到单个字符就会立即执行。";
@@ -34,6 +41,13 @@
     no.disabled=false;consent.disabled=approved;
     if(approved)feedback.textContent="已批准，尚未派发。";
     else feedback.textContent="有效至 "+new Date(r.expiresAt).toLocaleTimeString();
+    // The worker independently enforces the deadline even if this popup is suspended.
+    expiry=setTimeout(()=>{
+      if(version!==ticket || !current)return;
+      current=null;yes.disabled=no.disabled=echo.disabled=consent.disabled=true;
+      echo.value="";$("terminal-content").textContent="";
+      feedback.textContent="本次确认已过期。请先人工检查当前终端。";
+    },Math.max(0,r.expiresAt-Date.now()));
   });
   async function decide(event,accept){
     if(!event.isTrusted || !current || (accept && (yes.disabled || !consent.checked)))return;
@@ -42,11 +56,19 @@
     const reply=await chrome.runtime.sendMessage({type:accept?"dsb-terminal-approve":"dsb-terminal-cancel",
       tabId:item.tabId,origin:item.origin,leaseId:item.leaseId,approvalId:item.approvalId,confirmed:accept,
       ...(item.manual && accept?{echo:echo.value}:{})});
-    if(revision!==version)return;
+    if(revision!==version || item!==current)return;
     if(reply?.ok){
-      current=null;consent.disabled=true;echo.value="";feedback.dataset.done="true";
+      clearTimeout(expiry);current=null;consent.disabled=echo.disabled=true;echo.value="";feedback.dataset.done="true";
       feedback.textContent=accept?(item.manual?"已核对回显，尚未批准回车。":"已确认本次操作，等待任务派发。"):"已拒绝。";
-    }else{feedback.textContent=reply?.error || "确认失败";no.disabled=false;enabled();}
+    }else{
+      feedback.textContent=reply?.error || "确认失败";
+      if(reply?.error==="TERMINAL_ECHO_MISMATCH"){
+        feedback.textContent+=" · 回显不一致，请查看画面，无法确认时请拒绝。";
+        echo.value="";consent.checked=false;no.disabled=false;enabled();
+      }else{
+        clearTimeout(expiry);current=null;echo.value="";echo.disabled=consent.disabled=true;
+      }
+    }
   }
   yes.onclick=event=>decide(event,true);no.onclick=event=>decide(event,false);
 })();

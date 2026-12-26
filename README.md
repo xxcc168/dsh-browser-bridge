@@ -1,6 +1,8 @@
-# dsh-browser-bridge 2.0.0
+# dsh-browser-bridge 2.1.0
 
-统一维护 Chrome 扩展、本机 HTTP/WebSocket 服务和 MCP、DSH、CLI 入口。三个入口共用 lib/runtime.js，并从 tools.manifest.json 注册 34 个工具。
+统一维护 Chrome 扩展、本机 HTTP/WebSocket 服务和 MCP、DSH、CLI 入口。三个入口共用 lib/runtime.js，并从 tools.manifest.json 注册 35 个工具。
+
+**JumpServer 与网页终端** 请先读[终端操作指南](docs/terminal.md)。先识别和绑定目标，再按站点授权。纯 Canvas 需要人工逐字核对，回车单独批准。
 
 **升级后先看[增强能力与授权](docs/enhanced.md)**。原有 DOM 操作默认可用。站点权限、可选下载记录和原生弹窗识别分别设置。增强模式失败时不会自动切换输入方式或激活后台标签。
 
@@ -12,7 +14,7 @@
 - 编排请求或维护适配器：[协议说明](docs/bridge-api.md)、[适配器维护](docs/adapters.md)，参数以 tools.manifest.json 为准。
 - 查询版本变化：[CHANGELOG](CHANGELOG.md)。历史实施与验收记录从其中链接进入，不作为当前操作步骤。
 
-当前版本的测试条件、已覆盖场景、实测资源和待单独验证项见 [2.0.0 验收记录](docs/2026-12-26-release-validation.md)。
+当前版本的覆盖范围、性能实测和未验证项见 [2.1.0 专项验收](docs/2026-12-26-terminal-validation.md)。此前的通用功能见 [2.0.0 验收记录](docs/2026-12-26-release-validation.md)。
 
 ## 目录与启动
 
@@ -70,7 +72,7 @@ dsh-browser-bridge/
 
 ## 当前版本与升级
 
-- 版本 2.0.0，协议 3。运行 `browser_status` 核对三端 `versionsMatch=true`、`taskWindowAvailable=true`；磁盘版本不代表运行版本。
+- 版本 2.1.0，协议 3。运行 `browser_status` 核对三端 `versionsMatch=true`、`taskWindowAvailable=true`；磁盘版本不代表运行版本。
 - 需要 Node 22+、Chrome 120+；继续使用现有依赖，不需要新增软件包。
 - 当前默认读取预算、后台打开与定位要求见“工具”和“输出和恢复”；版本变化见 [CHANGELOG](CHANGELOG.md)。
 - 修改磁盘源码不等于运行进程已升级。重启 bridge、重载扩展并重连 MCP 客户端；DSH 接入方式见 [DSH 接入](docs/dsh-plugin.md)。
@@ -134,6 +136,7 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 | `browser_viewport` | 测量、临时设置和恢复尺寸 | 串行写操作 |
 | `browser_file` | 用户选定文件、一次性授权和清空回读 | 状态读取，其余串行 |
 | `browser_download` | 观测当前动作的下载，可选标准记录验证 | 状态读取，其余串行 |
+| `browser_terminal` | 终端识别、绑定、回显、分次确认输入、文件及局部画面 | 按请求串行 |
 
 ## 原生空白弹窗
 
@@ -162,7 +165,7 @@ DSH_BRIDGE_URL 支持自定义本机端口；自启会使用此 URL 的端口。
 - requestId 用于查询/去重；unknown 不能自动重放。记录保留约 5 分钟、最多 1000 项，服务重启清空；查不到记录不代表未执行。
 - `browser_session_status` 是返回时的已确认快照，`canWrite=true` 只表示该时刻控制权有效；实际动作仍会在队列和扩展派发前再次确认。`browser_ensure_session` 只恢复租约，不抢占其他任务、不绕过用户停止，也不重放 unknown 动作。
 - 默认开页使用 `active=false`。默认截图和激活会影响焦点。悬停、按键默认合成，增强输入需显式指定 `mode=trusted` 或使用临时引用。
-- frameId/documentId、CSS 的 >>> open-shadow 穿透、text=/label=/placeholder=/role= 可用于明确定位。增强工具限顶层文档和已授权能力。封闭组件内部、通用 CDP 接口和任意系统对话框不在范围内。
+- frameId/documentId、CSS 的 >>> open-shadow 穿透、text=/label=/placeholder=/role= 可用于明确定位。增强操作默认针对顶层文档，同源子页的可信输入和终端另有[定位与授权要求](docs/terminal.md)。封闭组件内部、通用 CDP 接口和任意系统对话框不在范围内。
 
 ## 验证
 

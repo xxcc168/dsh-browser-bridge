@@ -4,12 +4,14 @@ async function terminalFile(cmd,tab){
   terminalWriteAccess(tab);checkSite(tab.id,tab.url,false,"files");
   const {binding:b,view}=await checkedTerminal(cmd,tab);
   if(b.review || b.delivery || b.uncertain)throw Error("TERMINAL_REVIEW_PENDING");
+  // A parent overlay can cover the whole child while the nested input is still in the DOM.
+  if(!view.clear && !["cancel","status"].includes(cmd.phase))throw Error("TERMINAL_REGION_OBSCURED");
   if(!["request","status","cancel","apply","clear"].includes(cmd.phase))throw Error("INVALID_ARGUMENT");
   const ctx={id:tab.id,epoch:b.epoch,origin:b.origin,documentId:b.documentId,bindingId:b.id,
     fileTarget:"终端 · 资产 "+view.hints.asset+" · 账号 "+view.hints.account,
     cmd:{...cmd,operation:cmd.phase,selector:'input[type="file"]'},
     inject:async(func,args)=>{
-      await checkedTerminal(cmd,tab);
+      if(!(await checkedTerminal(cmd,tab)).view.clear)throw Error("TERMINAL_REGION_OBSCURED");
       terminalWriteAccess(tab);checkSite(tab.id,tab.url,false,"files");
       const result=await terminalInject(b,func,args);
       await checkedTerminal(cmd,tab);
@@ -57,7 +59,7 @@ async function terminalDownload(cmd,tab,review,beforeClick){
     try{
       const ack=await markDownload(ctx,async()=>{
         const {view}=await checkedTerminal(cmd,tab);
-        requireTerminalFocus(view);terminalWriteAccess(tab);
+        requireTerminalFocus(view);terminalWriteAccess(tab);checkTerminalEdit(b,view,review.editTicket);
         if(Date.now()>=review.expiresAt)throw Error("TERMINAL_APPROVAL_EXPIRED");
         beforeClick();
         return terminalInject(b,terminalDownloadLink,[review.id,true]);

@@ -128,10 +128,21 @@ function terminalIdentity(origin){
   // Pointer events on the helper textarea are deliberately disabled by xterm.
   // Check the visible terminal surface and the active frame instead of focusing it programmatically.
   const box=screen.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;
-  const rect=frame?.getBoundingClientRect();
-  const clear=!!root.contains(document.elementFromPoint(x,y)) && (!frame ||
-    (Math.abs(rect.width-frame.offsetWidth)<1 && Math.abs(rect.height-frame.offsetHeight)<1 &&
-     host.elementFromPoint(rect.x+frame.clientLeft+x,rect.y+frame.clientTop+y)===frame));
+  const rect=frame?.getBoundingClientRect(),css=frame && top.getComputedStyle(frame);
+  const point={x:frame?rect.x+frame.clientLeft+parseFloat(css.paddingLeft)+x:x,
+    y:frame?rect.y+frame.clientTop+parseFloat(css.paddingTop)+y:y};
+  // Equal bounding dimensions are insufficient for a rotated or mirrored iframe.
+  let geometry=visualViewport?.scale===1 && top.visualViewport?.scale===1;
+  if(frame){
+    if(Math.abs(rect.width-frame.offsetWidth)>.5 || Math.abs(rect.height-frame.offsetHeight)>.5)geometry=false;
+    for(let el=frame;el;el=el.parentElement){
+      const style=top.getComputedStyle(el);
+      if(style.transform!=="none" || style.perspective!=="none" || style.scale!=="none" ||
+         style.rotate!=="none" || parseFloat(style.zoom)!==1 || Number(style.opacity)!==1)geometry=false;
+    }
+  }
+  const clear=geometry && !!root.contains(document.elementFromPoint(x,y)) &&
+    (!frame || host.elementFromPoint(point.x,point.y)===frame);
   const focus=!!input && document.activeElement===input && document.hasFocus() && (!frame || host.activeElement===frame);
   const label=(selected[0]?.innerText || frame?.getAttribute("title") || "").trim().slice(0,128);
   const validId=s=>typeof s==="string" && !!s.trim() && s.length<=160 && !/[\x00-\x1f]/.test(s);
@@ -141,8 +152,9 @@ function terminalIdentity(origin){
   return {identity:[asset,account,sessions[0],params.get("login_to"),params.get("login_account"),label,
     nodeKey(root),nodeKey(screen),nodeKey(input),location.pathname,top.location.pathname],
     hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,clear,
+    editTicket:globalThis.__dshTerminalGuard?.id,
     broadcastOff:!!host.querySelector('[data-broadcast="off"],[data-broadcast="false"],[data-broadcast="0"]'),
-    point:{x:frame?rect.x+frame.clientLeft+x:x,y:frame?rect.y+frame.clientTop+y:y},
+    point,geometry,
     selected:window.getSelection()?.isCollapsed===false,
     input:!!input && !input.readOnly && !input.disabled,hasFrame:!!frame};
 }
@@ -157,7 +169,7 @@ async function terminalInject(binding,func,args=[]){
 }
 function bindingSummary(b,view){
   return {bindingId:b.id,expiresAt:b.expiresAt,frameId:b.frameId,documentId:b.documentId,identityConfirmed:view.known,
-    focused:view.focused,inputPresent:view.input,broadcast:view.broadcastOff?"off":"unconfirmed"};
+    focused:view.focused,inputPresent:view.input,unobstructed:view.clear,broadcast:view.broadcastOff?"off":"unconfirmed"};
 }
 async function measureTerminal(cmd,tab,b){
   const guard=terminalGuard(cmd,tab);
@@ -176,6 +188,7 @@ async function measureTerminal(cmd,tab,b){
 }
 async function bindTerminal(cmd,tab){
   const old=terminalBindings.get(tab.id);
+  if(old)expireTerminalReview(old);
   if(old && old.expiresAt>Date.now() && (old.review || old.sending || old.delivery))
     throw Error("TERMINAL_REVIEW_PENDING: 有待确认的终端输入");
   if(!Number.isInteger(cmd.frameId)||!cmd.documentId||!cmd.topDocumentId)throw Error("INVALID_ARGUMENT: 先检查终端，提供框架及两个文档标识");

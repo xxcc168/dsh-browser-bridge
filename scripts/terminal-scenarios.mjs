@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {verifyTerminalAdapters,sampleLatency} from "./terminal-adapters.mjs";
 import {createServer} from "node:http";
 import {writeFileSync,mkdirSync,existsSync,readFileSync} from "node:fs";
 import {once} from "node:events";
@@ -56,7 +57,7 @@ async function checkForm({call,origin,popup,until}){
     console.log("PASS G2 · same-origin focused text, trusted key and translated pointer with 1 receipt");
   }finally{await call("close",{tabId});}
 }
-export async function verifyTerminals({base,root,popup,workerEval,until,delay,connection,temporary}){
+export async function verifyTerminals({base,root,popup,workerEval,until,connection,temporary,heapUsage}){
   const server=createServer((req,res)=>{
     if(req.url.startsWith("/receipt?")){
       res.writeHead(200,{"Content-Disposition":"attachment; filename=receipt.txt","Content-Type":"text/plain"});
@@ -81,6 +82,9 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
   try{
     await client.connect(new StdioClientTransport({command:process.execPath,args:[join(root,"examples","mcp-server.mjs")],env,stderr:"pipe"}));
     await until(async()=>(await call("status")).connected,"isolated terminal browser");
+    const metrics={browser:(await connection.send("Browser.getVersion")).product,workerInitialBytes:await heapUsage()};
+    assert.equal((await client.listTools()).tools.length,35);
+    await verifyTerminalAdapters({base,origin,root,env,until,popup,temporary});
     await checkForm({call,origin,popup,until});
     tabId=(await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true})).id;
     const terminal=(operation,params={},code)=>call("terminal",{tabId,operation,...params},code);
@@ -90,6 +94,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     assert.equal(inspect.terminals[0].canvasLayers,2);assert.equal(inspect.terminals[0].textRows,false);
     // A terminal must not be treated as an ordinary same-origin form.
     const gate=inspect.terminals[0];
+    metrics.inspect=await sampleLatency(20,async()=>assert.equal((await terminal("inspect")).terminals.length,1));
     await call("type",{tabId,frameId:gate.frameId,documentId:gate.documentId,mode:"trusted",
       selector:"textarea",text:"blocked"},"TERMINAL_REVIEW_REQUIRED");
     const frames=await call("frames",{tabId}),status=await call("session_status",{tabId});
@@ -101,6 +106,12 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     const fixture=fn=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${fn.toString()}}).then(([r])=>r.result)`);
     const target={frameId:gate.frameId,documentId:gate.documentId,topDocumentId:inspect.documentId};
     const bind=()=>terminal("bind",target);
+    // A second visible terminal in the same frame must not silently select the first one.
+    await fixture(()=>{const doc=document.querySelector("iframe").contentDocument;
+      doc.body.append(doc.querySelector(".xterm").cloneNode(true));});
+    assert.equal((await terminal("inspect")).ambiguous,true);
+    await terminal("bind",target,"TERMINAL_AMBIGUOUS");
+    await fixture(()=>document.querySelector("iframe").contentDocument.querySelectorAll(".xterm")[1].remove());
     const first=await bind(),proof={bindingId:first.bindingId};
     assert.ok(proof.bindingId && first.identityConfirmed);assert.doesNotMatch(JSON.stringify(first),/PRIVATE|login_to/);
     assert.equal((await terminal("status",proof)).valid,true);
@@ -141,6 +152,10 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
       doc.querySelector(".xterm-screen").insertAdjacentHTML("beforeend",
         '<div class="xterm-rows" style="color:white"><div>starting</div><div>token=PRIVATE_VALUE</div><div>ready</div></div>');
     });
+    // A top-level sign-in overlay hides the child even when the child reports visible rows.
+    await fixture(()=>document.body.insertAdjacentHTML("beforeend",'<div id="cover" style="position:fixed;inset:0;background:white;z-index:999"></div>'));
+    await terminal("read",access,"TERMINAL_REGION_OBSCURED");
+    await fixture(()=>document.querySelector("#cover").remove());
     const baseText=await terminal("read",access);
     assert.equal(baseText.state,"snapshot");assert.match(baseText.text,/starting/);assert.doesNotMatch(JSON.stringify(baseText),/PRIVATE/);
     const once=await terminal("read",{...access,cursor:baseText.cursor});
@@ -151,6 +166,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     assert.equal(next.text,"new line");assert.equal(next.state,"appended");
     assert.equal(next.markerSeen,true);assert.equal(next.verified,false);
     await terminal("read",{...access,cursor:baseText.cursor},"TERMINAL_CURSOR_EXPIRED");
+    metrics.read=await sampleLatency(20,async()=>assert.equal((await terminal("read",access)).redacted,true));
     const saved=await call("request_status",{requestId:next.requestId});
     assert.equal(saved.result.retained,false);assert.doesNotMatch(JSON.stringify(saved),/new line/);
     await fixture(()=>{document.querySelector("iframe").contentDocument.querySelector(".xterm-rows").innerHTML="<div>Password:</div>";});
@@ -161,7 +177,8 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await call("read",{tabId,frameId:gate.frameId},"TERMINAL_READ_REQUIRED");
     await call("extract",{tabId,frameId:gate.frameId,selector:".xterm-rows"},"TERMINAL_READ_REQUIRED");
     console.log("PASS G4 · read-only consent, canvas unknown, de-identified text, new output cursor, secret prompt");
-    await popup(({grant})=>grant(tabId,"standard",["terminalRead","terminalInput","files","downloads","capture","terminalVision"]));
+    const permissions=["terminalRead","terminalInput","files","downloads","capture","terminalVision"];
+    await popup(({grant})=>grant(tabId,"standard",permissions));
     // Only a simulated terminal in a disposable profile. Count trusted events, never run text.
     const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
     await fixture(()=>{
@@ -172,6 +189,12 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
         ++audit.text;
         const line=doc.querySelector(".xterm-rows")?.lastElementChild;
         if(line && !window.suppressEcho)line.textContent+=box.value;
+        // Display the synthetic echo in Canvas too, without attaching a terminal backend.
+        if(!line){
+          const ctx=doc.querySelector("canvas").getContext("2d");
+          ctx.clearRect(0,0,560,170);ctx.font="bold 32px monospace";
+          ctx.fillStyle="#efffff";ctx.fillText(box.value,24,65);
+        }
         box.value="";
       };
       box.onkeydown=e=>{
@@ -180,18 +203,32 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
       };
     });
     await focus();
-    const {bindingId}=await bind();
+    let {bindingId}=await bind();
     const prepare=(intent,extra={},code)=>terminal("prepare",{bindingId,intent,...extra},code);
     const send=(record,code,extra={})=>terminal("send",{bindingId,approvalId:record.approvalId,...extra},code);
+    // Only the disposable mock page and its confirmation panel can be exported as acceptance evidence.
+    const report=process.env.DSH_TERMINAL_REPORT,shown=new Set();
+    if(report)mkdirSync(report,{recursive:true});
     const approve=async(kind,echo,expectedError=false)=>{
       await popup(async({selectTab,clickElement,evaluate,send:cdp})=>{
         await selectTab(tabId);
         await until(()=>evaluate('!$("terminal-panel").hidden'),"terminal review");
         assert.equal(await evaluate('$("terminal-panel").dataset.kind'),kind);
+        const forReport=!["text","enter"].includes(kind) || (await evaluate('$("terminal-content").textContent'))==="DSH-CANVAS";
+        if(report && forReport && !shown.has(kind) && !expectedError){
+          const clip=await evaluate('(()=>{const r=$("terminal-panel").getBoundingClientRect();return {x:0,y:Math.max(0,Math.floor(scrollY+r.y)-8),width:418,height:Math.ceil(r.height)+16,scale:1}})()');
+          const snap=await cdp("Page.captureScreenshot",{format:"png",clip,captureBeyondViewport:true});
+          writeFileSync(join(report,"popup-"+kind+".png"),Buffer.from(snap.data,"base64"));
+          shown.add(kind);
+        }
         // A DOM click from a script cannot consent on the user's behalf.
         await evaluate('$("terminal-accept").click()');
         assert.equal(await evaluate('$("terminal-accept").disabled'),true);
         if(echo!==undefined){
+          // Manual transcription must not accept a pasted request or a pre-filled answer.
+          assert.equal(await evaluate('$("terminal-echo").value'),"");
+          assert.equal(await evaluate('$("terminal-echo").dispatchEvent(new Event("paste",{cancelable:true}))'),false);
+          assert.equal(await evaluate('$("terminal-echo").dispatchEvent(new Event("drop",{cancelable:true}))'),false);
           await clickElement('$("terminal-echo")');await cdp("Input.insertText",{text:echo});
         }
         await clickElement('$("terminal-consent")');
@@ -201,6 +238,62 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
       });
       await focus();
     };
+    // A stale popup must not signal a successful approval after another popup has declined.
+    const declined=await prepare("text",{text:"do not type"});
+    await popup(async({selectTab,clickElement,evaluate})=>{
+      await selectTab(tabId);
+      await until(()=>evaluate('!$("terminal-panel").hidden'),"terminal decline");
+      await clickElement('$("terminal-decline")');
+      await until(()=>evaluate('$("terminal-feedback").textContent.includes("已拒绝")'),"declined");
+      const stale=await evaluate(`(async()=>{
+        const {site,leaseId}=await chrome.runtime.sendMessage({type:"dsb-get-site",tabId:${tabId}});
+        return chrome.runtime.sendMessage({type:"dsb-terminal-approve",origin:site.origin,leaseId,tabId:${tabId},
+          confirmed:true,approvalId:${JSON.stringify(declined.approvalId)}});
+      })()`);
+      assert.equal(stale.ok,false,"an expired approval must not report success");
+      assert.match(stale.error,/TERMINAL_APPROVAL_EXPIRED/);
+    });
+    await focus();await send(declined,"TERMINAL_APPROVAL_EXPIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[0,0]);
+    console.log("PASS G8 · rejection invalidates both existing and stale popup approvals");
+    // Reject and forget an approval as soon as its target changes, even if the host switches back later.
+    const changedTarget=await prepare("text",{text:"cancel on switch"});
+    await fixture(()=>{document.querySelector("header").dataset.accountId="CHANGED";});
+    await popup(async({selectTab,clickElement,evaluate})=>{
+      await selectTab(tabId);
+      await until(()=>evaluate('!$("terminal-panel").hidden'),"changed host review");
+      await clickElement('$("terminal-consent")');await clickElement('$("terminal-accept")');
+      await until(()=>evaluate('$("terminal-feedback").textContent.includes("TERMINAL_TARGET_CHANGED")'),"changed account refused");
+    });
+    await fixture(()=>{document.querySelector("header").dataset.accountId="PRIVATE_ACCOUNT";});
+    await focus();await send(changedTarget,"TERMINAL_BINDING_EXPIRED");
+    ({bindingId}=await bind());
+    const revoked=await prepare("text",{text:"cancel on revoke"});
+    await approve("text");
+    await popup(({grant})=>grant(tabId,"readonly",["terminalRead"]));
+    await focus();await send(revoked,"SITE_READ_ONLY");
+    await popup(({grant})=>grant(tabId,"standard",permissions));
+    await focus();await send(revoked,"TERMINAL_BINDING_EXPIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[0,0]);
+    ({bindingId}=await bind());
+    console.log("PASS G8 · multiple terminals, account switch during review, revoked and restored input refused");
+    // Use the same popup buttons the operator sees. Re-allowing a task must not restore its old authority.
+    const halted=await prepare("text",{text:"cancel on stop"});
+    await approve("text");
+    const controlButton=`[...document.querySelectorAll("#tab-list .tabid")].find(x=>x.textContent==="#${tabId}")?.closest("li")?.querySelector(":scope > button.control-button")`;
+    const control=async label=>popup(async({evaluate,clickElement})=>{
+      await until(()=>evaluate(`(${controlButton})?.textContent===${JSON.stringify(label)}`),"popup "+label);
+      await clickElement(controlButton);
+      await until(()=>evaluate(`(${controlButton})?.textContent!==${JSON.stringify(label)}`),"control transition");
+    });
+    await control("停止控制");
+    await until(async()=>(await call("session_status",{tabId})).reason==="CONTROL_STOPPED","user stop");
+    await send(halted,"CONTROL_STOPPED");
+    await control("允许旧任务");
+    await focus();await send(halted,"TERMINAL_BINDING_EXPIRED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[0,0]);
+    ({bindingId}=await bind());
+    console.log("PASS G8 · user stop blocks approved input, operator re-allow does not restore its ticket");
     const sample="DSH 样本 05";
     const request=await prepare("text",{text:sample});
     await send(request,"TERMINAL_APPROVAL_REQUIRED");
@@ -208,6 +301,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     const printed=await send(request);
     assert.equal(printed.echo,"matched");assert.equal(printed.submitted,false);assert.ok(printed.deliveryId);
     await send(request,"TERMINAL_APPROVAL_EXPIRED");
+    await send(request,"RESULT_NOT_RETAINED",{requestId:printed.requestId});
     assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[1,0]);
     await prepare("enter",{deliveryId:"wrong"},"TERMINAL_ECHO_REQUIRED");
     const enter=await prepare("enter",{deliveryId:printed.deliveryId});
@@ -250,6 +344,10 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     });
     for(const key of ["Enter","Ctrl+V","F5","Ctrl+Alt+Delete"])
       await prepare("key",{key},"KEY_UNSUPPORTED");
+    // A rotated frame has the same outside dimensions, yet translating its center is unsafe.
+    await fixture(()=>{document.querySelector("iframe").style.transform="rotate(180deg)";});
+    await prepare("wheel",{dy:80},"FRAME_GEOMETRY_UNSUPPORTED");
+    await fixture(()=>{document.querySelector("iframe").style.transform="none";});
     const shortcut=await prepare("key",{key:"Ctrl+C"});
     await approve("key");await send(shortcut);
     assert.equal(await fixture(()=>audit.interrupted),true);
@@ -319,6 +417,8 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
       assert.doesNotMatch(result.ocr.text,/OUTSIDE/);
     }
     assert.equal((await call("request_status",{requestId:result.requestId})).result.retained,false);
+    metrics.vision=await sampleLatency(10,async()=>assert.equal((await vision({recognize:false})).changed,false));
+    metrics.ocr=await sampleLatency(5,async()=>assert.equal((await vision()).ocr.state,result.ocr.state));
     const repeated=await vision({recognize:false});
     assert.equal(repeated.changed,false);
     await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("canvas")
@@ -331,6 +431,7 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     const png=imageReply.content.find(c=>c.type==="image"),meta=JSON.parse(imageReply.content.find(c=>c.type==="text").text);
     assert.equal(png?.mimeType,"image/png");assert.equal(meta.width,480);assert.equal(meta.height,90);
     assert.equal(meta.ocr.state,"disabled");assert.equal(meta.dataUrl,undefined);
+    if(report)writeFileSync(join(report,"bounded-region.png"),Buffer.from(png.data,"base64"));
     assert.doesNotMatch(JSON.stringify(await call("request_status",{requestId:meta.requestId})),/iVBOR|7429/);
     await fixture(()=>{const child=document.querySelector("iframe").contentDocument;
       child.body.insertAdjacentHTML("beforeend",'<div id="blocker" style="position:fixed;inset:0;background:white;z-index:10"></div>');});
@@ -338,6 +439,29 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     await fixture(()=>document.querySelector("iframe").contentDocument.querySelector("#blocker").remove());
     console.log("PASS G7 · native PNG on request only, bounded pixels, occlusion refused, no cached image");
     console.log("PASS G7 · isolated clip, OCR marker, outside text excluded, frame change never implies execution");
+    // If a human edits the live line after checking the canvas, the old Enter approval is invalid.
+    const interrupted=await prepare("text",{text:"LOCAL-SAMPLE"});
+    await approve("text");
+    const receipt2=await send(interrupted);
+    await approve("echo","LOCAL-SAMPLE");
+    const oldEnter=await prepare("enter",{deliveryId:receipt2.deliveryId});
+    await approve("enter");
+    const {targetInfos}=await connection.send("Target.getTargets");
+    const [testPage]=targetInfos.filter(t=>t.type==="page" && t.url.startsWith(origin+"/luna/"));
+    assert.ok(testPage);
+    const {sessionId}=await connection.send("Target.attachToTarget",{targetId:testPage.targetId,flatten:true});
+    try{await connection.send("Input.insertText",{text:"+"},sessionId);}
+    finally{await connection.send("Target.detachFromTarget",{sessionId});}
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[4,2]);
+    await send(oldEnter,"TERMINAL_INPUT_CHANGED");
+    assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[4,2]);
+    await prepare("enter",{deliveryId:receipt2.deliveryId},"TERMINAL_OUTPUT_UNCERTAIN");
+    console.log("PASS G8 · intervening trusted edit cancels a previously approved manual Enter");
+    // The simulated user explicitly abandons this session before testing absent output.
+    const previous=await call("session_status",{tabId});
+    await call("session",{action:"release",sessionId:previous.sessionId});
+    await focus();({bindingId}=await bind());
+
     // A missing receipt is not a reason to press Enter or submit another copy.
     await fixture(()=>{
       window.suppressEcho=true;
@@ -347,10 +471,17 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     const missing=await prepare("text",{text:"not echoed"});
     await approve("text");
     const failed=await send(missing,"TERMINAL_DELIVERY_UNKNOWN");
-    assert.equal(failed.state,"unknown");assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[3,2]);
+    assert.equal(failed.state,"unknown");assert.deepEqual(await fixture(()=>[audit.text,audit.enter]),[5,2]);
     assert.equal((await call("request_status",{requestId:failed.requestId})).state,"unknown");
     await until(async()=>!(await call("session_status",{tabId})).currentOwner,"uncertain delivery lease drain");
     console.log("PASS G5 · missing echo quarantined, status unknown, no repeated text or Enter");
+    await call("close",{tabId});tabId=undefined;
+    const end=await call("status");
+    assert.deepEqual([end.pending,end.controlledTabs,end.queuedWrites],[0,0,0]);
+    console.log("PASS G8 · MCP 35 tools, no remaining commands, leases or queued writes");
+    metrics.workerFinalBytes=await heapUsage();
+    assert.ok(metrics.workerInitialBytes>0 && metrics.workerFinalBytes>0);
+    console.log("G8_METRICS "+JSON.stringify(metrics));
   }finally{
     if(tabId!==undefined)await call("close",{tabId}).catch(()=>{});
     await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

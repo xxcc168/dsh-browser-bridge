@@ -24,7 +24,29 @@ function terminalReviewStatus(b){
     delivery:d?{deliveryId:d.id,echo:d.echo,expiresAt:d.expiresAt}:null};
 }
 function requireTerminalFocus(view){
+  if(!view.geometry)throw Error("FRAME_GEOMETRY_UNSUPPORTED");
   if(!view.focused || !view.input || !view.clear)throw Error("TERMINAL_FOCUS_REQUIRED: 请确认唯一可见的终端已聚焦且未被遮挡");
+}
+// Canvas exposes no row data. A trusted edit between review and dispatch invalidates the ticket.
+// No key, clipboard content, coordinates or typed value is read. A guard expires with its one operation.
+function armTerminalEditGuard(id,expiresAt){
+  globalThis.__dshTerminalGuard?.stop();
+  const controller=new AbortController();
+  const stop=()=>{
+    controller.abort();clearTimeout(timer);
+    if(globalThis.__dshTerminalGuard?.id===id)delete globalThis.__dshTerminalGuard;
+  };
+  const timer=setTimeout(stop,Math.max(0,expiresAt-Date.now()));
+  globalThis.__dshTerminalGuard={id,stop};
+  const invalidate=event=>{if(event.isTrusted)stop();};
+  for(const type of ["keydown","beforeinput","input","compositionstart","paste","cut","drop","pointerdown","wheel"])
+    document.addEventListener(type,invalidate,{capture:true,passive:true,signal:controller.signal});
+  return {armed:true};
+}
+function checkTerminalEdit(b,view,ticket){
+  if(ticket && view.editTicket===ticket)return;
+  delete b.review;delete b.delivery;b.uncertain=true;
+  throw Error("TERMINAL_INPUT_CHANGED: 确认期间终端发生了其他输入，请人工检查当前行");
 }
 async function terminalProof(cmd,tab,b){
   const snap=await terminalScreen(cmd,tab,b);
@@ -71,6 +93,11 @@ async function prepareTerminal(cmd,tab){
     review.text=review.link.name;
     await checkedTerminal(cmd,tab);
   }
+  // An Enter reuses the original post-input guard. Creating a new approval cannot erase an intervening edit.
+  review.editTicket=b.delivery?.editTicket ?? review.id;
+  if(b.delivery)checkTerminalEdit(b,view,review.editTicket);
+  else await terminalInject(b,armTerminalEditGuard,[review.editTicket,review.expiresAt]);
+  if(terminalBindings.get(tab.id)!==b)throw Error("TERMINAL_BINDING_EXPIRED");
   b.review=review;
   return {approvalId:review.id,expiresAt:review.expiresAt,state:"pending",dispatched:false};
 }
@@ -83,9 +110,13 @@ async function terminalPopup(msg){
     throw Error("TERMINAL_BINDING_EXPIRED");
   terminalWriteAccess(tab);expireTerminalReview(b);
   const review=b.review;
-  if(!review || b.sending)return {ok:true};
+  // A stale window may poll an empty queue. Its old accept/reject button cannot acknowledge a consumed ticket.
+  if(!review || b.sending){
+    if(msg.type==="dsb-terminal-pending")return {ok:true};
+    throw Error("TERMINAL_APPROVAL_EXPIRED");
+  }
   if(msg.type==="dsb-terminal-pending"){
-    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,text:review.text,
+    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,text:review.kind==="echo"?undefined:review.text,
       agent:tabControls.get(tab.id)?.agentName,expiresAt:review.expiresAt,canvas:review.canvas,...review.hints}};
   }
   if(msg.approvalId!==review.id)throw Error("TERMINAL_APPROVAL_EXPIRED");
@@ -97,10 +128,19 @@ async function terminalPopup(msg){
   if(msg.type!=="dsb-terminal-approve" || msg.confirmed!==true || review.state!=="pending")
     throw Error("TERMINAL_APPROVAL_REQUIRED");
   // Revalidate even with the popup in the foreground. Active focus is checked again on actual dispatch.
-  const view=await terminalInject(b,terminalIdentity,[b.origin]);
-  const fingerprint=await digestText(JSON.stringify(view.identity));
-  if(!view.clear || fingerprint!==b.fingerprint || terminalBindings.get(tab.id)!==b || b.review!==review ||
-     !activeControl(tab.id,b.owner,b.leaseId) || Date.now()>=review.expiresAt)throw Error("TERMINAL_TARGET_CHANGED");
+  let view;
+  try{
+    view=await terminalInject(b,terminalIdentity,[b.origin]);
+    const fingerprint=await digestText(JSON.stringify(view.identity));
+    if(!view.clear || fingerprint!==b.fingerprint)throw Error("TERMINAL_TARGET_CHANGED");
+  }catch(error){
+    // A switch observed by the review UI also invalidates the original binding after switching back.
+    if(terminalBindings.get(tab.id)===b)dropTerminalBinding(tab.id);
+    throw error;
+  }
+  if(terminalBindings.get(tab.id)!==b || b.review!==review || review.state!=="pending" ||
+     !activeControl(tab.id,b.owner,b.leaseId) || Date.now()>=review.expiresAt)throw Error("TERMINAL_APPROVAL_EXPIRED");
+  checkTerminalEdit(b,view,review.editTicket);
   if(review.kind==="echo"){
     if(msg.echo!==review.text || review.deliveryId!==b.delivery?.id)throw Error("TERMINAL_ECHO_MISMATCH");
     b.delivery.echo="operator_confirmed";delete b.review;
@@ -113,16 +153,19 @@ async function terminalPopup(msg){
 // An echo must be a newly appended copy, not an earlier matching fragment on the screen.
 async function confirmTerminalEcho(cmd,tab,b,before,review){
   const expected=review.text,limit=Math.min(cmd.deadline??Infinity,Date.now()+1300);
+  const editTicket=crypto.randomUUID(),expiresAt=Math.min(b.expiresAt,Date.now()+60000);
+  await terminalInject(b,armTerminalEditGuard,[editTicket,expiresAt]);
   do{
     await inputPause(90);
     const {stamp,snap}=await terminalProof(cmd,tab,b);
     if(snap.source!==before.source)break;
     const canvas=snap.source==="canvas",prior=before.lines.join("\n"),after=snap.lines.join("\n");
     if(!canvas && after!==prior+expected && after!==prior+"\n"+expected)continue;
+    checkTerminalEdit(b,(await checkedTerminal(cmd,tab)).view,editTicket);
     const delivery={id:crypto.randomUUID(),text:expected,stamp,echo:canvas?"manual_required":"matched",
-      expiresAt:Math.min(b.expiresAt,Date.now()+60000)};
+      editTicket,expiresAt};
     b.delivery=delivery;
-    if(canvas)b.review={...review,id:crypto.randomUUID(),deliveryId:delivery.id,kind:"echo",expiresAt:delivery.expiresAt,state:"pending"};
+    if(canvas)b.review={...review,editTicket,id:crypto.randomUUID(),deliveryId:delivery.id,kind:"echo",expiresAt:delivery.expiresAt,state:"pending"};
     return {deliveryId:delivery.id,echo:delivery.echo,submitted:false,dispatched:true,execution:"unknown",
       automaticRetryAllowed:false};
   }while(Date.now()<limit);
@@ -150,6 +193,7 @@ async function sendTerminal(cmd,tab){
     if(stamp!==r.stamp)throw Error("TERMINAL_OUTPUT_CHANGED");
     const {view}=await checkedTerminal(cmd,tab);
     requireTerminalFocus(view);terminalWriteAccess(tab);checkDebugger(token);
+    checkTerminalEdit(b,view,r.editTicket);
     if(r.expiresAt<=Date.now() || (r.kind==="enter" && r.deliveryId!==b.delivery?.id))throw Error("TERMINAL_APPROVAL_EXPIRED");
     if(r.kind==="text"){
       dispatched=true;await debugCommand(token,"Input.insertText",{text:r.text});
