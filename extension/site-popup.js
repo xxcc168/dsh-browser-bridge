@@ -1,0 +1,57 @@
+// Keep the chosen origin stable while editing. The worker rechecks the real tab before saving.
+(()=>{
+  let state=null,revision=0;
+  const tabs=$("site-tab"),mode=$("site-mode"),scope=$("site-scope"),feedback=$("site-feedback");
+  const message=(text,error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
+  function filter() {
+    const deny=mode.value==="deny";
+    scope.options[1].disabled=deny || !state.leaseId;
+    if(scope.options[1].disabled)scope.value="site";
+    for(const input of $("site-groups").querySelectorAll("input"))
+      input.disabled=deny || (mode.value==="readonly" && input.dataset.read!=="true");
+  }
+  function render(data) {
+    state=data;mode.value=data.site.mode;scope.value=data.site.scope;
+    const list=$("site-groups");list.replaceChildren();
+    for(const group of data.groups) {
+      const label=document.createElement("label"),input=document.createElement("input");
+      input.type="checkbox";input.value=group.id;input.dataset.read=String(group.read);
+      input.checked=data.site.allow.includes(group.id);label.append(input,group.label);list.append(label);
+    }
+    filter();$("site-controls").hidden=false;
+    $("resume-debugger").hidden=!data.site.debugger.blocked;
+    const debug=data.site.debugger;
+    message(debug.blocked?"调试已由用户停止":debug.attached?"调试已连接 · "+debug.purposes.join(" / "):"本页未连接调试");
+    document.dispatchEvent(new CustomEvent("site-loaded",{detail:{tabId:Number(tabs.value),...data}}));
+  }
+  async function send(type,params={}) {
+    const current=++revision;
+    try {
+      const result=await chrome.runtime.sendMessage({type,tabId:Number(tabs.value),...params});
+      if(current!==revision)return;
+      if(!result?.ok)throw new Error(result?.error || "无法获取权限");
+      render(result);
+      if(type==="dsb-set-site")message("已保存 · "+state.site.origin);
+    } catch(error){if(current===revision)message(error.message,true);}
+  }
+  tabs.onchange=()=>{state=null;$("site-controls").hidden=true;void send("dsb-get-site");};
+  mode.onchange=filter;
+  $("save-site").onclick=async event=>{
+    if(!event.isTrusted || !state)return;
+    const allow=[...$("site-groups").querySelectorAll("input:checked:not(:disabled)")].map(input=>input.value);
+    await send("dsb-set-site",{origin:state.site.origin,mode:mode.value,scope:scope.value,leaseId:state.leaseId,allow});
+  };
+  $("resume-debugger").onclick=event=>{
+    if(event.isTrusted && state)void send("dsb-resume-debugger",{origin:state.site.origin});
+  };
+  void (async()=>{
+    const [active]=await chrome.tabs.query({active:true,currentWindow:true});
+    for(const tab of await chrome.tabs.query({})) {
+      if(!/^https?:\/\//.test(tab.url))continue;
+      const option=document.createElement("option");option.value=String(tab.id);
+      option.textContent="#"+tab.id+" · "+new URL(tab.url).origin;option.selected=tab.id===active?.id;tabs.append(option);
+    }
+    if(!tabs.options.length){message("请先打开 HTTP 或 HTTPS 网页");return;}
+    tabs.onchange();
+  })().catch(error=>message(error.message,true));
+})();

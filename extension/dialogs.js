@@ -34,6 +34,11 @@ function installNativeDialogListeners() {
     // Only extension-attached targets are authoritative; page messages cannot spoof them.
     if(!Number.isInteger(tabId) || !nativeDialogObservers.has(tabId) || source.sessionId)return;
     if(method==="Page.javascriptDialogOpening") {
+      // A cross-origin frame can open a modal in its parent tab. Never expose a denied prompt.
+      if(ruleFor(tabId,params.url).mode==="deny") {
+        nativeDialogStates.set(tabId,{observation:"unavailable",reason:"site_denied",known:false,blocked:true,active:null});
+        publishNativeDialog(tabId);void updateControlUI(tabId);return;
+      }
       const message=String(params.message ?? "");
       nativeDialogStates.set(tabId,{observation:"monitoring",reason:null,known:true,blocked:true,active:{
         id:crypto.randomUUID(),type:params.type,message:message.slice(0,2000),messageTruncated:message.length>2000,
@@ -73,18 +78,18 @@ async function ensureNativeDialogObserver(tabId) {
   const observer={attached:false,ready:null};nativeDialogObservers.set(tabId,observer);
   observer.ready=(async()=>{
     try {
-      await chrome.debugger.attach({tabId},"1.3");observer.attached=true;
+      observer.token=await acquireDebugger(tabId,"dialog");observer.attached=true;
       // Page.enable subscribes to future events; it does not prove no modal predates attachment.
       const previous=nativeDialogSnapshot(tabId);
       nativeDialogStates.set(tabId,{observation:"monitoring",reason:"checking_page",known:false,blocked:previous.blocked,active:previous.active});
-      await chrome.debugger.sendCommand({tabId},"Page.enable");
+      await debugCommand(observer.token,"Page.enable");
       if(!nativeDialogSnapshot(tabId).active)await probeNativeDialogReadiness(tabId,observer);
       if(nativeDialogObservers.get(tabId)===observer)publishNativeDialog(tabId);
     } catch(error) {
       if(nativeDialogObservers.get(tabId)!==observer)return;
       nativeDialogObservers.delete(tabId);
-      setNativeDialogUnavailable(tabId,"debugger_attach_failed");
-      if(observer.attached)await chrome.debugger.detach({tabId}).catch(()=>{});
+      setNativeDialogUnavailable(tabId,debugBlocked.has(tabId)?"debugger_detached":"debugger_attach_failed");
+      await releaseDebugger(observer.token);
     }
   })();
   return observer.ready;
@@ -97,7 +102,7 @@ async function releaseNativeDialogObserver(tabId) {
   if(nativeDialogObservers.get(tabId)!==observer || nativeDialogSnapshot(tabId).active || nativeDialogSnapshot(tabId).blocked || tabControls.has(tabId))return;
   nativeDialogObservers.delete(tabId);
   setNativeDialogUnavailable(tabId,"control_released");
-  if(observer.attached)await chrome.debugger.detach({tabId}).catch(()=>{});
+  await releaseDebugger(observer.token);
 }
 async function restoreNativeDialogObservers() {
   await Promise.all([controlReady,nativeDialogReady]);
@@ -141,7 +146,7 @@ async function handleNativeDialog(command,manual=false) {
   if(typeof command.accept!=="boolean" || (command.promptText!==undefined && (dialog.type!=="prompt" || typeof command.promptText!=="string" || command.promptText.length>2000)))
     throw new Error("INVALID_ARGUMENT: accept 必须是布尔值；promptText 仅用于 prompt 且不超过 2000 字符");
   const params={accept:command.accept,...(command.promptText!==undefined?{promptText:command.promptText}:{})};
-  await chrome.debugger.sendCommand({tabId:command.tabId},"Page.handleJavaScriptDialog",params);
+  await debugCommand(nativeDialogObservers.get(command.tabId).token,"Page.handleJavaScriptDialog",params);
   // Never erase a replacement dialog that opened during a confirm/prompt callback.
   if(nativeDialogSnapshot(command.tabId).active?.id===dialog.id) {
     nativeDialogStates.set(command.tabId,{observation:"monitoring",reason:null,known:true,blocked:false,active:null});publishNativeDialog(command.tabId);

@@ -112,3 +112,14 @@ h1 {
 .control-status { color:#166534; font-size:11px; margin-top:3px; }
 .control-button { flex:none; border:1px solid #fca5a5; background:#fff1f2; color:#991b1b; border-radius:5px; padding:4px 6px; cursor:pointer; }
 .control-button:disabled { opacity:.55; cursor:default; }
+
+/* Keep the permission editor independent of the periodic tab-list refresh. */
+.panel {margin:10px 0;padding:10px;border:1px solid #d8e1ea;border-radius:8px}
+.panel summary {font-weight:600;cursor:pointer}
+.panel label {display:block;margin:8px 0 4px;font-size:12px}
+.panel select {display:block;width:100%;max-width:100%;background:white;margin-top:3px;border:1px solid #c6d0db;border-radius:5px;padding:5px}
+.panel p,.panel output {font-size:12px;line-height:1.5;color:#475569;overflow-wrap:anywhere}
+.site-row,#site-groups {display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
+.panel button:disabled {opacity:.6;cursor:default}
+.panel .buttons {margin-bottom:6px}
+.panel output[data-error=true] {color:#a22010}

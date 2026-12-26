@@ -45,7 +45,7 @@ class ControlManager {
       if(this.leases.get(tabId)===l) {
         // The extension checks the window before installing a fresh grant. A refusal needs no drain;
         // provisional opens and lost acknowledgements may already have installed control and stay fenced.
-        if(l.state==="acquiring" && !provisionalId && err.definitive && err.code==="WINDOW_SCOPE_MISMATCH")this.leases.delete(tabId);
+        if(l.state==="acquiring" && !provisionalId && err.definitive && ["WINDOW_SCOPE_MISMATCH","SITE_DENIED"].includes(err.code))this.leases.delete(tabId);
         else this.revoke(l,"grant_failed");
       }
       throw err;

@@ -32,11 +32,13 @@ function tabGeneration(tabId) {
 }
 function sessionSnapshot(tab,owner) {
   const l=tabControls.get(tab.id);
-  return {boundWindowId:taskWindows.get(owner) ?? null,tab:{id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
+  const guarded=typeof protectTabInfo==="function"?protectTabInfo(tab):null;
+  const site=guarded?{mode:"deny"}:typeof siteSnapshot==="function"?siteSnapshot(tab):undefined;
+  return {site, boundWindowId:taskWindows.get(owner) ?? null,tab:guarded || {id:tab.id,windowId:tab.windowId,url:tab.url || "",title:tab.title || "",status:tab.status || "",generation:tabGeneration(tab.id)},
     control:l?{id:l.id,owner:l.owner,agentName:l.agentName,state:l.state,expiresAt:l.expiresAt}:null,
     blocked:!!blockedOwners.get(tab.id)?.has(owner),
     running:[...runningControls.values()].filter(r=>r.tabId===tab.id).length,
-    dialog:typeof nativeDialogSnapshot==="function"?nativeDialogSnapshot(tab.id):undefined};
+    dialog:!guarded && typeof nativeDialogSnapshot==="function"?nativeDialogSnapshot(tab.id):undefined};
 }
 let controlInstance=null,controlStoreTail=Promise.resolve();
 const controlReady=chrome.storage.session.get({dshControls:[],dshBlocked:[],dshRunning:[],dshTaskWindows:[]}).then(saved=>{
@@ -172,9 +174,9 @@ function renderControl(info) {
       toggle.textContent=caption;toggle.title=caption+"控制条";toggle.setAttribute("aria-label",toggle.title);
       bar.setAttribute("data-collapsed",String(ui.collapsed));
       bar.setAttribute("data-state",current.state==="active" && !current.connected?"offline":current.state);
-      button.textContent=current.state==="paused"?"允许旧任务重新申请":"停止控制";
-      button.title=current.state==="paused"?"允许旧任务重新申请":"停止控制";
-      button.disabled=current.state==="stopping";
+      button.textContent=current.state==="paused"?"请在扩展弹窗恢复":"停止控制";
+      button.title=current.state==="paused"?"请在扩展弹窗恢复":"停止控制";
+      button.disabled=current.state!=="active";
       ui.place();
     };
     const toggleCollapsed=event=>{
@@ -217,7 +219,9 @@ function renderControl(info) {
       if(!event.isTrusted)return;
       button.disabled=true;
       const current=globalThis.__dshControlV3;
-      chrome.runtime.sendMessage({type:current.state==="paused"?"dsb-allow-control":"dsb-stop-control",leaseId:current.leaseId})
+      // CDP-generated clicks can be trusted too. A page may only stop, never widen permissions.
+      if(current.state!=="active")return;
+      chrome.runtime.sendMessage({type:"dsb-stop-control",leaseId:current.leaseId})
         .catch(()=>{button.disabled=false;});
     };
     handle.append(dot,label);bar.append(handle,toggle,button);shadow.append(style,bar);
@@ -247,11 +251,13 @@ async function revokeLocal(tabId,reason="user_stopped",manual=false) {
     send(ws,{type:"userStop",tabId,leaseId:l.id});
   }
   l.state="stopping";l.reason=reason;
+  if(typeof invalidateTab==="function")await invalidateTab(tabId,"release");
   await persistControls();await updateControlUI(tabId);
   await finishControl(tabId,l.id);
 }
 async function handleControl(sock,msg) {
   await controlReady;
+  if(typeof siteReady!=="undefined")await siteReady;
   const incoming=msg.lease,tabId=incoming?.tabId;
   if(!Number.isInteger(tabId))return send(sock,{type:"controlAck",id:msg.id,ok:false,error:"INVALID_TAB"});
   try {
@@ -283,12 +289,14 @@ async function handleControl(sock,msg) {
       const tab=await chrome.tabs.get(tabId),existing=tabControls.get(tabId);
       if(!installingControls.has(incoming) || incoming.expiresAt<=Date.now())throw new Error("CONTROL_REVOKED: 等待期间控制申请已撤销或过期");
       checkTaskWindow(bound,tab.windowId);
+      if(typeof checkSite==="function")checkSite(tabId,tab.url);
       if(blockedOwners.get(tabId)?.has(incoming.owner))throw new Error("CONTROL_STOPPED: 用户已终止该任务");
       if(msg.action==="renew" && (!existing || existing.id!==incoming.id || existing.owner!==incoming.owner || existing.expiresAt<=Date.now()))
         throw new Error("CONTROL_REVOKED: 扩展租约已失效，需要重新申请");
       if(existing && (existing.id!==incoming.id || existing.state==="stopping"))throw new Error("TAB_OCCUPIED: 旧任务尚未结束");
       if([...runningControls.values()].some(r=>r.tabId===tabId && r.leaseId!==incoming.id))throw new Error("CONTROL_STOPPING");
       controlInstance=msg.instanceId;
+      if(typeof trackSite==="function")trackSite(tab);
       const installed={...incoming,windowId:tab.windowId,state:"active"};
       tabControls.set(tabId,installed);await persistControls();
       if(typeof ensureNativeDialogObserver==="function")await ensureNativeDialogObserver(tabId);

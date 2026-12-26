@@ -10,6 +10,8 @@ import {once} from "node:events";
 import {verifyControlBanner} from "./control-banner-scenarios.mjs";
 import {verifySearchAndMovedTabs} from "./window-scope-scenarios.mjs";
 
+import {privatePipe,withPopup,verifySitePolicy} from "./extension-fixture.mjs";
+
 const root=fileURLToPath(new URL("..",import.meta.url));
 const browserPath=process.argv.slice(2).find(arg=>arg!=="--live-release") || process.env.DSH_BROWSER_BINARY || [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -55,15 +57,25 @@ try {
   const workerPath=join(extensionPath,"background.js");
   // Set the isolated URL before worker startup; never connect this copy to the user's port 8765.
   writeFileSync(workerPath,readFileSync(workerPath,"utf8").replace('"ws://127.0.0.1:8765/ws"',JSON.stringify("ws://127.0.0.1:"+port+"/ws")));
-  browser=spawn(browserPath,["--headless=new","--no-first-run","--no-default-browser-check","--disable-gpu",
-    "--remote-debugging-port=0","--user-data-dir="+profilePath,"--disable-extensions-except="+extensionPath,
-    "--load-extension="+extensionPath,"about:blank"],{windowsHide:true,stdio:"ignore"});
-  const endpoint=await until(()=>{
-    const path=join(profilePath,"DevToolsActivePort");if(!existsSync(path))return false;
-    const [port,pathSuffix]=readFileSync(path,"utf8").trim().split(/\r?\n/);
-    return /^\d+$/.test(port) && pathSuffix?.startsWith("/devtools/browser/")?"ws://127.0.0.1:"+port+pathSuffix:false;
-  },"disposable browser debugging endpoint");
-  connection=await connectDebugger(endpoint);debugSocket=connection.socket;
+  const common=["--headless=new","--no-first-run","--no-default-browser-check","--disable-gpu",
+    "--disable-background-networking","--disable-sync","--user-data-dir="+profilePath];
+  if(/chrome\.exe$/i.test(browserPath)) {
+    // Branded Chrome no longer supports --load-extension. Access only our private child pipes.
+    browser=spawn(browserPath,[...common,"--remote-debugging-pipe","--enable-unsafe-extension-debugging","about:blank"],
+      {windowsHide:true,stdio:["ignore","ignore","ignore","pipe","pipe"]});
+    connection=privatePipe(browser);
+    await connection.send("Extensions.loadUnpacked",{path:extensionPath});
+  } else {
+    browser=spawn(browserPath,[...common,"--remote-debugging-port=0","--disable-extensions-except="+extensionPath,
+      "--load-extension="+extensionPath,"about:blank"],{windowsHide:true,stdio:"ignore"});
+    const endpoint=await until(()=>{
+      const path=join(profilePath,"DevToolsActivePort");if(!existsSync(path))return false;
+      const [port,pathSuffix]=readFileSync(path,"utf8").trim().split(/\r?\n/);
+      return /^\d+$/.test(port) && pathSuffix?.startsWith("/devtools/browser/")?"ws://127.0.0.1:"+port+pathSuffix:false;
+    },"disposable browser debugging endpoint");
+    connection=await connectDebugger(endpoint);
+  }
+  debugSocket=connection.socket;
   // Branded Chromium builds can have several built-in background.js workers in a fresh profile.
   const {worker,sessionId}=await until(async()=>{
     const {targetInfos}=await connection.send("Target.getTargets");
@@ -137,7 +149,10 @@ try {
   await verifySearchAndMovedTabs({base,api,workerEval,tabId,windowA:seed.windowId,windowB:other.id});
   const observed=await api("/api/tabs/"+tabId+"/dialog");assert.equal(observed.data.observation,"monitoring",JSON.stringify(observed.data));
   // Verify trusted banner interactions on the same isolated fixture before opening native modals.
-  await verifyControlBanner({workerEval,tabId,api,until,artifacts:join(root,".verify")});
+  const popup=fn=>withPopup({connection,worker,until},fn);
+  const env={popup,workerEval,api,until,tabId,base,other,seed,connection,temporary};
+  await verifySitePolicy(env);
+  await verifyControlBanner({...env,artifacts:join(temporary,"pictures")});
   for(const fixture of [
     {selector:"#blank-alert",type:"alert",accept:true,expected:"alert closed"},
     {selector:"#native-confirm",type:"confirm",accept:false,expected:"cancelled"},

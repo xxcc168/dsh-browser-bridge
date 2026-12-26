@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","dialogs.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -36,6 +36,7 @@ async function connect(force = false) {
   clearTimeout(connectionTimer);
   clearInterval(heartbeatTimer);
   const previous = ws; ws = null;
+  if(previous)for(const tabId of tabControls.keys())void invalidateTab(tabId,"disconnect");
   try { previous?.close(); } catch {}
   setStatus(false, "连接中");
   try {
@@ -55,7 +56,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void controlReady.then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1"],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1",...[...featureGroups.values()].map(group=>group.capability)],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);
@@ -68,7 +69,7 @@ async function connect(force = false) {
       ws = null; connecting = false;
       clearTimeout(connectionTimer); clearInterval(heartbeatTimer);
       setStatus(false, "连接断开");
-      for(const tabId of tabControls.keys())void updateControlUI(tabId);
+      for(const tabId of tabControls.keys()){void invalidateTab(tabId,"disconnect");void updateControlUI(tabId);}
       scheduleReconnect();
     };
     sock.onerror = () => { try { sock.close(); } catch {} };
@@ -131,12 +132,14 @@ async function handleMessage(sock, raw) {
 
 function tabInfo(t) {
   // Tab inventory exposes only blocker metadata, not potentially sensitive dialog text.
+  const restricted=protectTabInfo(t);if(restricted)return restricted;
   const state=nativeDialogSnapshot(t.id);
   return {id:t.id,windowId:t.windowId,index:t.index,title:t.title || "",url:t.url || "",
     active:!!t.active,pinned:!!t.pinned,status:t.status || "",dialog:{observation:state.observation,known:state.known,blocked:state.blocked,
       active:state.active?{type:state.active.type,blank:state.active.blank}:null}};
 }
 async function runCommand(cmd) {
+  await siteReady;
   if (cmd.action === "ping") return {pong:Date.now()};
   // Discovery is global only before this owner controls a tab. Listing never binds a task.
   const bound=taskWindows.get(cmd.owner),scope=bound===undefined?{}:{windowId:bound};
@@ -150,6 +153,7 @@ async function runCommand(cmd) {
       if(cmd.deadline && Date.now()>=cmd.deadline)throw new Error("DEADLINE_EXCEEDED: 等待任务首次绑定时开页请求已过期");
       if(cmd.windowId!==undefined)checkTaskWindow(bound,cmd.windowId);
       const windowId=bound ?? cmd.windowId,options={url:String(cmd.url || "about:blank"),active:cmd.active===true};
+      checkSite(undefined,options.url,false);
       if(windowId!==undefined)options.windowId=windowId;
       let tab;
       try {tab=await chrome.tabs.create(options);}catch(error) {
@@ -157,6 +161,7 @@ async function runCommand(cmd) {
         if(bound!==undefined && !await chrome.windows.get(bound).catch(()=>null))throw new Error(`WINDOW_SCOPE_CLOSED: 已绑定的窗口 ${bound} 已关闭`);
         throw error;
       }
+      trackSite({...tab,url:tab.url || options.url});
       tabControls.set(tab.id,{id:cmd.provisionalId,tabId:tab.id,owner:cmd.owner,windowId:tab.windowId,agentName:cmd.agentName || "Agent",
         state:"active",expiresAt:cmd.leaseExpiresAt || Date.now()+300000});
       await persistControls();await ensureNativeDialogObserver(tab.id);await updateControlUI(tab.id);
@@ -169,6 +174,12 @@ async function runCommand(cmd) {
   // A tab can be dragged to another window since its grant or while a batch was queued.
   const tab=await chrome.tabs.get(tabId);
   checkTaskWindow(bound,tab.windowId);ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
+  const enhanced=enhancedActions.get(cmd.action);
+  const feature=enhanced?.match && !enhanced.match(cmd)?null:enhanced;
+  trackSite(tab);
+  checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
+  if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
+  if(feature)return executeEnhanced(cmd,tab,feature);
   // Native status/recovery never injects into the paused page.
   if(cmd.action==="dialog") {await nativeDialogReady;return {tabId,...nativeDialogSnapshot(tabId)};}
   if(cmd.action==="dialoghandle")return handleNativeDialog(cmd);
@@ -186,7 +197,8 @@ async function runCommand(cmd) {
   if (cmd.action === "frames") {
     assertNativeDialogClear(tabId);
     const found = await chrome.scripting.executeScript({target:{tabId,allFrames:true},func:()=>({url:location.href,title:document.title})});
-    return {frames:found.map(r=>({frameId:r.frameId,documentId:r.documentId,...r.result}))};
+    return {frames:found.map(r=>protectTabInfo({id:tabId,url:r.result?.url})?{frameId:r.frameId,restricted:true}:
+      {frameId:r.frameId,documentId:r.documentId,...r.result})};
   }
   if (cmd.action === "screenshot") {
     await chrome.tabs.update(tabId,{active:true}); await chrome.windows.update(tab.windowId,{focused:true});
@@ -194,13 +206,22 @@ async function runCommand(cmd) {
     ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
     const active = await chrome.tabs.query({windowId:tab.windowId,active:true});
     if (active[0]?.id !== tabId) throw new Error("FOCUS_CHANGED: 截图前活动标签已变化");
-    return {tabId,url:tab.url,dataUrl:await chrome.tabs.captureVisibleTab(tab.windowId,{format:"png"})};
+    checkSite(tabId,active[0].url,false);
+    const dataUrl=await chrome.tabs.captureVisibleTab(tab.windowId,{format:"png"});
+    const after=(await chrome.tabs.query({windowId:tab.windowId,active:true}))[0];
+    if(after?.id!==tabId || after.url!==tab.url)throw new Error("FOCUS_CHANGED: 截图期间目标已变化");
+    ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
+    return {tabId,url:tab.url,dataUrl};
   }
   assertNativeDialogClear(tabId);
   let target = cmd.documentId ? {tabId,documentIds:[cmd.documentId]} : {tabId,frameIds:[cmd.frameId ?? 0]};
-  const probe=await chrome.scripting.executeScript({target,func:()=>true});
+  const probe=await chrome.scripting.executeScript({target,func:()=>({url:location.href})});
   const documentId=probe[0]?.documentId;
   if(!documentId)throw new Error("FRAME_UNAVAILABLE");
+  const frameUrl=probe[0].result?.url;
+  if(!frameUrl && probe[0].frameId!==0)throw new Error("FRAME_UNAVAILABLE");
+  if(cmd.frameId!==undefined && probe[0].frameId!==cmd.frameId)throw new Error("STALE_FRAME");
+  checkSite(tabId,frameUrl || tab.url,basicReads.has(cmd.action));
   const running=runningControls.get(cmd.commandId);
   if(running){running.documentId=documentId;await persistControls();}
   ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
@@ -214,12 +235,19 @@ async function runCommand(cmd) {
   }]});
   ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
   assertNativeDialogClear(tabId);
+  checkSite(tabId,tab.url,basicReads.has(cmd.action));
+  checkSite(tabId,frameUrl || tab.url,basicReads.has(cmd.action));
   const evalMode = cmd.action === "evaluate";
   const injected = await chrome.scripting.executeScript({
     target,...(evalMode?{world:"MAIN"}:{}),
     func:evalMode ? evaluateExpr : pageAction,args:[cmd],
   });
   if (!injected?.length) throw new Error("FRAME_UNAVAILABLE");
+  // A read may have outlived a user stop or a permission change. Do not release the old page data.
+  if(basicReads.has(cmd.action)) {
+    ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
+    checkSite(tabId,tab.url);checkSite(tabId,frameUrl || tab.url);
+  }
   return {...injected[0].result,frameId:injected[0].frameId,documentId:injected[0].documentId};
 }
 
@@ -454,7 +482,13 @@ chrome.alarms.create("dsb-keepalive",{periodInMinutes:0.5});
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="dsb-keepalive") {heartbeat();void controlTick();}});
 setInterval(()=>void controlTick(),1000);
 chrome.tabs.onUpdated.addListener((tabId,change)=>{
-  if(tabGenerations.has(tabId) && (change.status==="loading" || change.url))tabGenerations.set(tabId,crypto.randomUUID());
+  if((change.status==="loading" || change.url) && (tabControls.has(tabId) || tabGenerations.has(tabId))) {
+    void invalidateTab(tabId,"navigation");
+    if(change.url && tabControls.has(tabId)) {
+      trackedOrigins.set(tabId,siteOrigin(change.url));
+      if(ruleFor(tabId,change.url).mode==="deny")void revokeLocal(tabId,"site_denied");
+    }
+  }
   if(change.status==="complete")void documentChanged(tabId);
 });
 // Moving a controlled tab is a user action, not permission to follow it into the new window.
@@ -464,14 +498,17 @@ chrome.tabs.onAttached.addListener((tabId,{newWindowId})=>{
 });
 chrome.tabs.onRemoved.addListener(tabId=>{
   // Closed tabs cannot keep a stale native modal or debugger target in session storage.
-  forgetNativeDialogs(tabId);
+  void invalidateTab(tabId,"removed");forgetNativeDialogs(tabId);
   tabControls.delete(tabId);blockedOwners.delete(tabId);tabGenerations.delete(tabId);controlBannerJobs.delete(tabId);
   for(const [id,r] of runningControls)if(r.tabId===tabId)runningControls.delete(id);
   void persistControls();send(ws,{type:"tabClosed",tabId});
 });
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   const fromPopup=sender.id===chrome.runtime.id && sender.url===chrome.runtime.getURL("popup.html");
-  const fromPage=sender.id===chrome.runtime.id && sender.tab && sender.frameId===0;
+  const fromPage=!fromPopup && sender.id===chrome.runtime.id && sender.tab && sender.frameId===0;
+  if(fromPopup && ["dsb-get-site","dsb-set-site","dsb-resume-debugger"].includes(msg?.type)) {
+    void sitePopup(msg).then(respond,error=>respond({ok:false,error:error.message}));return true;
+  }
   if(msg?.type==="dsb-control-list" && fromPopup) {
     void controlReady.then(()=>respond({controls:[...tabControls.values()].map(l=>({tabId:l.tabId,agentName:l.agentName,state:l.state,expiresAt:l.expiresAt})),
       paused:[...blockedOwners.keys()],nativeDialogs:nativeDialogList()}));return true;
@@ -487,7 +524,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   if(msg?.type==="dsb-handle-dialog" && fromPopup) {
     void handleNativeDialog(msg,true).then(result=>respond({ok:true,...result}),error=>respond({ok:false,error:error.message}));return true;
   }
-  if(["dsb-stop-control","dsb-allow-control"].includes(msg?.type) && (fromPopup || fromPage)) {
+  if(["dsb-stop-control","dsb-allow-control"].includes(msg?.type) && (fromPopup || (fromPage && msg.type==="dsb-stop-control"))) {
     const tabId=fromPage?sender.tab.id:msg.tabId;
     const l=tabControls.get(tabId);
     if(fromPage && l && msg.leaseId!==l.id){respond({ok:false});return false;}
@@ -499,7 +536,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
     })().catch(()=>respond({ok:false}));
     return true;
   }
-  if (msg?.type==="dsb-reconnect") {void connect(true);respond({ok:true});return false;}
+  if (fromPopup && msg?.type==="dsb-reconnect") {void connect(true);respond({ok:true});return false;}
   if (msg?.type==="dsb-get-status") {
     getWsUrl().then(wsUrl=>respond({connected:ws?.readyState===WebSocket.OPEN && Date.now()-lastPongAt<45000,
       wsUrl,info:"",wsState:ws?.readyState ?? -1,lastPongAt})).catch(()=>respond({connected:false}));

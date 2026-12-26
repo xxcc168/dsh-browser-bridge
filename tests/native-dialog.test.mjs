@@ -7,7 +7,7 @@ import {webcrypto} from "node:crypto";
 // Execute the actual worker and imported scripts with a native, non-DOM dialog seam.
 function setup({enabled=true,permitted=true}={}) {
   const eventListeners=[],detachListeners=[],commands=[],injections=[],messages=[],stored=[];
-  const context={console,crypto:webcrypto,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},
+  const context={URL,console,crypto:webcrypto,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},
     WebSocket:{OPEN:1,CONNECTING:0},chrome:{
       storage:{session:{get:async defaults=>defaults,set:async value=>stored.push(value)},
         local:{get:async defaults=>({...defaults,dialogObservationEnabled:enabled})}},

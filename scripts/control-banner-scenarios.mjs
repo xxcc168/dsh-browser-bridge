@@ -3,7 +3,7 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 
 // Reuse the native smoke test's disposable extension and debugger; never attach to user tabs.
-export async function verifyControlBanner({workerEval,tabId,api,until,artifacts}) {
+export async function verifyControlBanner({popup,workerEval,tabId,api,until,artifacts}) {
   const pageEval=(func,arg=null)=>workerEval(`(async()=>{
     const [reply]=await chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${func.toString()},args:[${JSON.stringify(arg)}]});
     return reply.result;
@@ -114,17 +114,21 @@ export async function verifyControlBanner({workerEval,tabId,api,until,artifacts}
   await click("toggle");assert.equal((await snapshot()).collapsed,false);
   await click("button");
   const paused=await until(async()=>{const v=await snapshot();return v?.state==="paused" && v;},"expanded user stop");
-  assert.equal(paused.collapsed,false);assert.equal(paused.buttonText,"允许旧任务重新申请");assert.equal(paused.disabled,false);
+  assert.equal(paused.collapsed,false);assert.equal(paused.buttonText,"请在扩展弹窗恢复");assert.equal(paused.disabled,true);
   const stopped=await api("/api/sessions",{action:"status",tabId});assert.equal(stopped.data.canWrite,false);assert.equal(stopped.data.reason,"CONTROL_STOPPED");
   const refused=await api("/api/sessions",{action:"acquire",tabId});assert.equal(refused.data.code,"CONTROL_STOPPED");
-  // Idle stop detaches the native observer. Attach an input driver only to this disposable fixture for the user's allow click.
+  // Idle stop detaches the native observer. Attach an input driver only to this disposable fixture to verify page clicks cannot restore control.
   await until(()=>workerEval(`chrome.debugger.getTargets().then(targets=>!targets.find(target=>target.tabId===${tabId})?.attached)`),"idle observer detached");
   await workerEval(`chrome.debugger.attach({tabId:${tabId}},'1.3').then(()=>true)`);
   await click("toggle");const foldedPause=await snapshot();assert.equal(foldedPause.collapsed,true);
   assert.equal(foldedPause.labelWidth,0);assert.equal(foldedPause.button.width,0);assert.ok(foldedPause.host.width<=100);
-  await click("toggle");await click("button");await until(async()=>!(await snapshot()),"trusted expanded allow removes free banner");
+  await click("toggle");await click("button");assert.equal((await snapshot()).state,"paused");
   await workerEval(`chrome.debugger.detach({tabId:${tabId}}).then(()=>true)`);
+  await popup(async({clickElement})=>{
+    await clickElement(`[...document.querySelectorAll("#tab-list li")].find(el=>el.querySelector(".tabid").textContent==="#${tabId}")?.querySelector("button.control-button")`);
+    await until(async()=>!(await snapshot()),"popup allow removes free banner");
+  });
   const acquired=await api("/api/sessions",{action:"acquire",tabId});assert.equal(acquired.status,200,JSON.stringify(acquired.data));
   const restored=await until(snapshot,"banner restored after manual allow");assert.equal(restored.count,1);assert.equal(restored.collapsed,false);visible(restored);
-  console.log("PASS banner recovery: expand restores stop/allow; stopped owner is fenced and re-acquire preserves one banner");
+  console.log("PASS banner recovery: popup-only recovery; stopped owner is fenced and re-acquire preserves one banner");
 }

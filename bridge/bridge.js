@@ -5,6 +5,7 @@ const {randomUUID,createHash} = require("node:crypto");
 const {WebSocketServer} = require("ws");
 const {ControlManager}=require("./control-manager.cjs");
 const {WriteQueue}=require("./write-queue.cjs");
+const {capabilities,requirements}=require("./features.cjs");
 const {controlPolicy}=require("../tools.manifest.json");
 const PORT = Number(process.env.DSH_BRIDGE_PORT || 8765);
 const HOST = "127.0.0.1";
@@ -129,6 +130,11 @@ async function waitForExtension(ctx) {
   checkContext(ctx);
   return extSocket;
 }
+// Validate at admission and again after queueing in case a different extension connected.
+function requireCapabilities(action,params) {
+  for(const flag of requirements(action,params))if(!extInfo?.capabilities?.includes(flag))
+    throw error("UPGRADE_REQUIRED","请重载支持 "+flag+" 的扩展",409);
+}
 async function sendCommand(action,params,ctx) {
   if(!ACTIONS.has(action)) throw error("INVALID_ACTION",action);
   const sock=await waitForExtension(ctx);
@@ -146,6 +152,7 @@ async function sendCommand(action,params,ctx) {
   if(ctx.lease)await controls.confirm(ctx.lease,ctx.owner);
   checkContext(ctx);
   if(sock!==extSocket)throw disconnected();
+  requireCapabilities(action,params);
   const id=ctx.record.id+":"+(ctx.commandIndex=(ctx.commandIndex || 0)+1);
   return new Promise((resolve,reject)=>{
     const timeout=Math.min(ctx.deadline-Date.now(),Math.max(COMMAND_TIMEOUT_MS,action==="wait"?(params.timeout || 10000)+500:0));
@@ -164,7 +171,7 @@ async function sendCommand(action,params,ctx) {
       ctx.dispatched=true;if(ctx.record){ctx.record.state="dispatched";ctx.record.updatedAt=Date.now();}
       sock.send(JSON.stringify({type:"command",id,deadline:ctx.deadline,instanceId,
         leaseId:ctx.lease?.id,owner:ctx.owner,
-        command:{action,...params,...(action==="open"?{provisionalId:ctx.openLeaseId ||= randomUUID(),agentName:ctx.ownerName,
+        command:{...params,action,...(action==="open"?{provisionalId:ctx.openLeaseId ||= randomUUID(),agentName:ctx.ownerName,
           leaseExpiresAt:Date.now()+controls.leaseMs}:{})}}),err=>{if(err)finish(disconnected());});
     } catch {finish(disconnected());}
   });
@@ -218,7 +225,7 @@ async function batch(body,ctx) {
 }
 function statusJson() {
   return {ok:true,version:VERSION,protocolVersion:3,instanceId,connected:healthy(),extension:extInfo,
-    capabilities:["atomic-session-v1","native-dialog-v1","task-window-v1"],connectionGeneration,expectedExtensionVersion:EXTENSION_VERSION,
+    capabilities,connectionGeneration,expectedExtensionVersion:EXTENSION_VERSION,
     lastHeartbeatAt:lastPongAt || null,heartbeatAgeMs:lastPongAt?Date.now()-lastPongAt:null,reconnects,
     uptimeSec:Math.round((Date.now()-startedAt)/1000),port:PORT,pending:pending.size,queuedWrites:writeQueue.size,controlledTabs:controls.leases.size,
     controlPolicy:{...controlPolicy,leaseMs:controls.leaseMs,idleMs:controls.idleMs}};
@@ -230,17 +237,19 @@ function sessionView(tabId,owner,sessionId,confirmation) {
   const remote=verified?snapshot.control:null;
   const blocked=!!(controls.blocked.get(tabId)?.has(owner) || (verified && snapshot.blocked));
   const matches=!!(l && remote && l.id===remote.id && l.owner===remote.owner);
-  const valid=!!(verified && snapshot.tab && matches && !blocked && l.owner===owner && l.state==="active" &&
+  const site=verified?snapshot.site:undefined;
+  const denied=site?.mode==="deny";
+  const valid=!!(!denied && verified && snapshot.tab && matches && !blocked && l.owner===owner && l.state==="active" &&
     remote.state==="active" && now<Math.min(l.expiresAt,remote.expiresAt) && (!sessionId || sessionId===l.id));
   const current=remote || l;
   const currentOwner=current?.owner;
   const occupied=!!(currentOwner && currentOwner!==owner);
   const draining=l?.state==="stopping" || remote?.state==="stopping" || (!remote && verified && snapshot.running>0);
-  const reacquireAllowed=!!(verified && snapshot.tab && !blocked && !occupied && !draining);
-  let reason=valid?null:!healthy()?"EXTENSION_DISCONNECTED":!supportsSessions()?"UPGRADE_REQUIRED":blocked?"CONTROL_STOPPED":
+  const reacquireAllowed=!!(!denied && verified && snapshot.tab && !blocked && !occupied && !draining);
+  let reason=valid?null:denied?"SITE_DENIED":!healthy()?"EXTENSION_DISCONNECTED":!supportsSessions()?"UPGRADE_REQUIRED":blocked?"CONTROL_STOPPED":
     verified && !snapshot.tab?"TAB_NOT_FOUND":occupied?"TAB_OCCUPIED":draining?"CONTROL_STOPPING":
     sessionId && sessionId!==l?.id?"SESSION_EXPIRED":"CONTROL_REVOKED";
-  const action=valid?"use_session":!healthy()?"reconnect_extension":!supportsSessions()?"reload_extension":blocked?"user_allow_control":
+  const action=valid?"use_session":denied?"user_allow_site":!healthy()?"reconnect_extension":!supportsSessions()?"reload_extension":blocked?"user_allow_control":
     reason==="TAB_NOT_FOUND"?"list_tabs":occupied?"wait_for_owner":draining?"wait_for_drain":"ensure_session";
   const expiresAt=valid?Math.min(l.expiresAt,remote.expiresAt):current?.expiresAt || null;
   // A stopped/competing task may see blocker metadata, never native prompt/message contents.
@@ -256,7 +265,7 @@ function sessionView(tabId,owner,sessionId,confirmation) {
       agentName:current.agentName || current.name,isCurrentTask:currentOwner===owner}:null,
     sessionId:l?.owner===owner?l.id:null,state:valid?"active":reason,reason,
     expiresAt,remainingLeaseMs:expiresAt?Math.max(0,expiresAt-now):0,idleExpiresAt:l?l.lastActivity+controls.idleMs:null,
-    canRead:valid,canWrite:valid,capabilityScope:"tab_control",reacquireAllowed,dialog,pageBlocked:!!(dialog?.active || dialog?.blocked),
+    canRead:valid,canWrite:valid && site?.mode!=="readonly",site,capabilityScope:"tab_control",reacquireAllowed,dialog,pageBlocked:!!(dialog?.active || dialog?.blocked),
     recovery:{action:dialog?.active?(valid && dialog.known?"handle_native_dialog":"user_handle_native_dialog"):dialog?.blocked?"user_check_page_blocker":action,
       tool:dialog?.active && valid && dialog.known?"browser_handle_dialog":dialog?.blocked?null:action==="ensure_session"?"browser_ensure_session":action==="list_tabs"?"browser_tabs":null,
       automaticRetryAllowed:false}};
@@ -414,8 +423,7 @@ const server=http.createServer(async(req,res)=>{
     if(action==="dialoghandle" && (typeof params.accept!=="boolean" || typeof params.dialogId!=="string" || !params.dialogId || params.dialogId.length>128 ||
       (params.promptText!==undefined && (typeof params.promptText!=="string" || params.promptText.length>2000))))
       throw error("INVALID_ARGUMENT","dialogId、accept 必填；promptText 最多 2000 字符");
-    if(["dialog","dialoghandle"].includes(action) && !extInfo?.capabilities?.includes("native-dialog-v1"))
-      throw error("UPGRADE_REQUIRED","原生弹窗工具需要重载支持 native-dialog-v1 的扩展",409);
+    requireCapabilities(action,params);
     for(const key of ["frameId","offset","limit","max","maxText","maxHtml","timeout","index","windowId"])
       if(params[key]!==undefined) params[key]=bounded(params[key],undefined,0,key==="windowId"||key==="frameId"?2147483647:10000000);
     const deadline=bounded(req.headers["x-dsh-deadline"],Date.now()+60000,1,Number.MAX_SAFE_INTEGER);

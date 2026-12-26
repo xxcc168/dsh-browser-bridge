@@ -24,9 +24,31 @@
     <div class="buttons">
       <button id="btn-dialogs">启用原生弹窗识别</button>
     </div>
+    <!-- Only the extension popup may grant access or recover a user-canceled debugger. -->
+    <details id="site-settings" class="panel">
+      <summary>站点权限与调试连接</summary>
+      <label>标签页<select id="site-tab"></select></label>
+      <div id="site-controls" hidden>
+        <div class="site-row">
+          <label>访问模式<select id="site-mode">
+            <option value="standard">常规操作</option><option value="readonly">只读</option><option value="deny">拒绝</option>
+          </select></label>
+          <label>生效范围<select id="site-scope">
+            <option value="site">本站持续有效</option><option value="lease">仅本次控制</option>
+          </select></label>
+        </div>
+        <div id="site-groups"></div>
+        <p>常规操作保留脚本和表单等原有能力。只读禁止脚本、点击和写入。拒绝会停止本站控制。</p>
+        <div class="buttons">
+          <button id="save-site">保存站点权限</button><button id="resume-debugger" hidden>恢复本页调试</button>
+        </div>
+      </div>
+      <output id="site-feedback" role="status"></output>
+    </details>
     <div class="section-title">当前标签页（点击切换）</div>
     <ul id="tab-list"></ul>
     <div id="msg" class="msg"></div>
     <script src="popup.js"></script>
+    <script src="site-popup.js"></script>
   </body>
 </html>
