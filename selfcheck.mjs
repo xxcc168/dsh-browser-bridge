@@ -74,7 +74,7 @@ try {
   for(const operation of ["inspect","read","prepare","prefill","file","download","vision"]){
     const flags=features.requirements("terminal",{operation});
     assert.ok(flags.includes("terminal-v1") && flags.every(flag=>features.capabilities.includes(flag)));
-    if(operation==="prefill")for(const f of ["terminal-read-v1","terminal-input-v1","terminal-prefill-v1"])assert.ok(flags.includes(f));
+    if(operation==="prefill")for(const f of ["terminal-read-v1","terminal-input-v1","terminal-prefill-v1","terminal-screen-guard-v1"])assert.ok(flags.includes(f));
   }
   const batch=manifest.tools.find(t=>t.name==="browser_batch").inputSchema;
   assert.throws(()=>validate(batch,{tabId:1,steps:[]}),/INVALID_ARGUMENT/);

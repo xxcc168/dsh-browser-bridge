@@ -42,7 +42,8 @@ function terminalReviewStatus(b,view){
   if(ticket && !b.sending)terminalEditIntact(b,view,ticket);
   const r=b.review,d=b.delivery;
   return {blocked:!!b.uncertain,blockedReason:b.blockedReason,approval:r?{approvalId:r.id,state:r.state,intent:r.kind,prefilled:!!r.prefill,quick:!!r.reviewKey,expiresAt:r.expiresAt}:null,
-    delivery:d?{deliveryId:d.id,echo:d.echo,expiresAt:d.expiresAt}:null};
+    // Public status contains the comparison mode only, never pixel signatures or crop coordinates.
+    delivery:d?{deliveryId:d.id,echo:d.echo,screenGuard:d.screenGuard,expiresAt:d.expiresAt}:null};
 }
 function requireTerminalFocus(view){
   if(!view.geometry)throw Error("FRAME_GEOMETRY_UNSUPPORTED");
@@ -172,7 +173,8 @@ async function terminalPopup(msg){
   }
   if(review.prefill)checkSite(tab.id,tab.url,false,"terminalPrefill");
   if(msg.type==="dsb-terminal-pending"){
-    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,prefilled:!!review.prefill,quick:!!review.reviewKey,text:review.kind==="echo"?undefined:review.text,
+    return {ok:true,pending:{id:review.id,kind:review.kind,state:review.state,prefilled:!!review.prefill,quick:!!review.reviewKey,
+      screenGuard:b.delivery?.screenGuard,text:review.kind==="echo"?undefined:review.text,
       agent:tabControls.get(tab.id)?.agentName,expiresAt:review.expiresAt,canvas:review.canvas,...review.hints}};
   }
   if(msg.approvalId!==review.id)throw Error("TERMINAL_APPROVAL_EXPIRED");
@@ -234,17 +236,30 @@ async function confirmTerminalEcho(cmd,tab,b,before,review){
     if(snap.source!==before.source)break;
     const canvas=snap.source==="canvas",prior=before.lines.join("\n"),after=snap.lines.join("\n");
     if(!canvas && !exactTerminalEcho(prior,after,expected))continue;
+    // A changed drawing is not evidence of the right command. The operator must still
+    // verify the whole line. A slow echo permits another sample, never a second input.
+    let screen;
+    if(canvas && review.initialScreen){
+      const original=review.initialScreen;
+      screen=await terminalGuardSample(cmd,tab,b,original.region);
+      if(original.geometry!==screen.geometry)throw Error("STALE_COORDINATES");
+      // A stationary cursor blink is not a sufficient change for a multi-cell command.
+      // Short inputs remain subject to the operator's visual check and exact pre-Enter comparison.
+      if(original.hash===screen.hash ||
+         (Array.from(expected.trim()).length>=5 && cursorSizedChange(original,screen)))continue;
+    }
     checkTerminalEdit(b,(await checkedTerminal(cmd,tab)).view,editTicket);
-    const delivery={id:crypto.randomUUID(),text:expected,stamp,echo:canvas?"manual_required":"matched",
+    const delivery={id:crypto.randomUUID(),text:expected,stamp,screen,echo:canvas?"manual_required":"matched",
       editTicket,expiresAt};
     b.delivery=delivery;
     if(review.prefill){
       delivery.prefill=true;
+      delivery.screenGuard=screen?"local":canvas?"manual":"text";
       const approvalId=crypto.randomUUID();
       // A DOM match is useful evidence, never consent. Canvas requires the same human check.
       b.review={id:approvalId,kind:"enter",prefill:true,reviewKey:cmd.reviewKey,state:"pending",text:expected,hints:review.hints,
         stamp,canvas,deliveryId:delivery.id,expiresAt,editTicket};
-      return {approvalId,deliveryId:delivery.id,echo:delivery.echo,state:"pending",submitted:false,
+      return {approvalId,deliveryId:delivery.id,echo:delivery.echo,screenGuard:delivery.screenGuard,state:"pending",submitted:false,
         dispatched:true,expiresAt,execution:"unknown",automaticRetryAllowed:false};
     }
     if(canvas)b.review={...review,editTicket,id:crypto.randomUUID(),deliveryId:delivery.id,kind:"echo",expiresAt:delivery.expiresAt,state:"pending"};
@@ -293,6 +308,10 @@ async function dispatchTerminalReview(cmd,tab,b,r){
     token=await acquireDebugger(tab.id,"terminalInput");
     const {stamp,snap}=await terminalProof(cmd,tab,b);
     if(stamp!==r.stamp)throw Error("TERMINAL_OUTPUT_CHANGED");
+    if(r.prefill && snap.source==="canvas"){
+      if(r.kind==="text")r.initialScreen=await startTerminalScreenGuard(cmd,tab,b);
+      else if(r.kind==="enter")await checkTerminalScreenGuard(cmd,tab,b,b.delivery?.screen);
+    }
     const {view}=await checkedTerminal(cmd,tab);
     requireTerminalFocus(view);terminalWriteAccess(tab);checkDebugger(token);
     if(r.prefill)checkSite(tab.id,tab.url,false,"terminalPrefill");

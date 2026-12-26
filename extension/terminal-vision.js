@@ -43,14 +43,20 @@ async function terminalClip(cmd,tab,b,region){
   await checkedTerminal(cmd,tab);
   return clip;
 }
-async function terminalVision(cmd,tab){
-  const {binding:b}=await checkedTerminal(cmd,tab);
-  const clip=await terminalClip(cmd,tab,b,cmd.region);
+// Use the existing bounded terminal crop for both paths. The guard consumes the image locally,
+// without going through the bridge's image transfer or OCR operations.
+async function captureTerminalClip(cmd,tab,b,region){
+  const clip=await terminalClip(cmd,tab,b,region);
   const capture={...cmd,frameId:0,documentId:b.topDocumentId,mode:"clip",...clip,maxPixels:3200000,maxBytes:5242880};
   const shot=await executeEnhanced(capture,tab,{read:true,group:"capture",run:capturePageImage});
-  const hash=await digestText(shot.dataUrl);
-  const again=await terminalClip(cmd,tab,b,cmd.region);
+  const again=await terminalClip(cmd,tab,b,region);
   if(JSON.stringify(clip)!==JSON.stringify(again))throw Error("STALE_COORDINATES");
+  return {shot,clip};
+}
+async function terminalVision(cmd,tab){
+  const {binding:b}=await checkedTerminal(cmd,tab);
+  const {shot,clip}=await captureTerminalClip(cmd,tab,b,cmd.region);
+  const hash=await digestText(shot.dataUrl);
   const key=JSON.stringify(clip),changed=b.lastPicture?.key===key?b.lastPicture.hash!==hash:null;
   const ticket=crypto.randomUUID();
   b.pendingImage={ticket,key,hash,region:cmd.region,expiresAt:Date.now()+16000};

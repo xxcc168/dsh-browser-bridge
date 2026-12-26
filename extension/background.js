@@ -1,5 +1,7 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
 importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js","image-transfer.js","capture.js","files.js","downloads.js","handoff.js","terminal.js","terminal-output.js","terminal-review.js","terminal-files.js","terminal-vision.js");
+// Optional browser-local protection for already authorized Canvas terminals.
+importScripts("terminal-screen-guard.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -56,7 +58,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void Promise.all([controlReady,siteReady,debugReady,viewportReady]).then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1","terminal-v1","frame-input-v1","terminal-quick-v1",...[...featureGroups.values()].map(group=>group.capability)],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1","terminal-v1","frame-input-v1","terminal-quick-v1","terminal-screen-guard-v1",...[...featureGroups.values()].map(group=>group.capability)],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);

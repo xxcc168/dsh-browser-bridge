@@ -120,11 +120,24 @@ test("quick approval is bounded and negotiated before claiming a terminal",async
   validate(schema,args);
   for(const ms of [0,1.5,55001])assert.throws(()=>validate(schema,{...args,waitForApprovalMs:ms}),/INVALID_ARGUMENT/);
   const peer={version:"2.2.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1","terminal-v1",
-    "terminal-read-v1","terminal-input-v1","terminal-prefill-v1"]};
+    "terminal-read-v1","terminal-input-v1","terminal-prefill-v1","terminal-screen-guard-v1"]};
   const client=new BridgeClient({autoStart:false}),calls=[];
   client.request=async(method,path)=>{calls.push(path);return {...peer,connected:true,extension:peer};};
   try{
-    await assert.rejects(client.run("browser_terminal",args),{code:"UPGRADE_REQUIRED"});
+    await assert.rejects(client.run("browser_terminal",args),/terminal-quick-v1/);
     assert.deepEqual(calls,["/api/status"]);
+  }finally{client.close();}
+});
+
+// A new adapter cannot promise a local screen check through peers which do not advertise it.
+test("prefill requires a screen-guard-aware peer before the first write",async()=>{
+  const client=new BridgeClient({autoStart:false}),requests=[];
+  const legacy={version:"2.2.0",protocolVersion:3,capabilities:["atomic-session-v1","task-window-v1","terminal-v1",
+    "terminal-read-v1","terminal-input-v1","terminal-prefill-v1","terminal-quick-v1"]};
+  client.request=async(method,path)=>{requests.push(path);return {...legacy,connected:true,extension:legacy};};
+  try{
+    await assert.rejects(client.run("browser_terminal",{tabId:1,agentId:"local",bindingId:"one",
+      operation:"prefill",text:"echo TEST"}),/terminal-screen-guard-v1/);
+    assert.deepEqual(requests,["/api/status"]);
   }finally{client.close();}
 });

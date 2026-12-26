@@ -35,9 +35,17 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     await popup(async({selectTab,clickElement,evaluate})=>{
       await selectTab(tabId);
       assert.equal(await evaluate('!!$("prefill-only")'),true);
+      assert.equal(await evaluate('!!$("prefill-guarded")'),true);
       await evaluate('$("site-mode").value="readonly";$("site-mode").onchange()');
       assert.equal(await evaluate('$("prefill-only").disabled'),true);
+      assert.equal(await evaluate('$("prefill-guarded").disabled'),true);
       await evaluate('(()=>{$("site-mode").value="standard";$("site-mode").onchange();$("site-scope").value="lease";for(const f of $("site-groups").querySelectorAll("input"))f.checked=true;})()');
+      // Both presets only select checkboxes. Neither can grant or promote a temporary permission.
+      await clickElement('$("prefill-guarded")');
+      assert.deepEqual(await evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(f=>f.value).sort()'),
+        [...permissions,"capture","terminalVision"].sort());
+      assert.equal(await evaluate('$("site-scope").value'),"lease");
+      assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
       await clickElement('$("prefill-only")');
       assert.deepEqual(await evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(f=>f.value).sort()'),[...permissions].sort());
       assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
@@ -73,7 +81,7 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.doesNotMatch(JSON.stringify(record),/PRIVATE|7429/);
     await submit(record.approvalId,"TERMINAL_APPROVAL_REQUIRED");
     let hasEvidence=false;
-    const oneClick=async(accept=true,quickMode=false)=>{
+    const oneClick=async(accept=true,quickMode=false,guardMode)=>{
       await popup(async({evaluate,clickElement,send})=>{
         await until(()=>evaluate('!$("terminal-panel").hidden'),"review of displayed text");
         assert.equal(await evaluate('$("terminal-content").textContent'),text);
@@ -83,6 +91,8 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
         const warning=await evaluate('$("terminal-warning").textContent');
         assert.match(warning,/不要点击终端、按键或滚动/);
         assert.equal(warning.includes("快捷模式"),quickMode);
+        if(guardMode)assert.match(await evaluate('$("terminal-guard").textContent'),
+          guardMode==="local"?/本机画面比对/:/仅人工核对/);
         // Only the isolated, synthetic approval may be saved as test evidence.
         if(process.env.DSH_TERMINAL_REPORT && !hasEvidence){
           const clip=await evaluate('(()=>{const r=$("terminal-panel").getBoundingClientRect();return {x:0,y:Math.max(0,Math.floor(scrollY+r.y)-6),width:418,height:Math.ceil(r.height)+12,scale:1}})()');
@@ -127,7 +137,7 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.deepEqual(await counts(),[2,1]);
     console.log("PASS prefill · exact text still needs approval, replay and changed DOM are blocked");
     // Only the simulated operator clears the sample between independent cases and starts a new lease.
-    const reset=async()=>{
+    const reset=async(allow=permissions)=>{
       await fixture(()=>{
         const doc=document.querySelector("iframe").contentDocument;
         doc.querySelector(".xterm-rows,.xterm-accessibility-tree")?.remove();
@@ -138,7 +148,7 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
       // An uncertain delivery already relinquished the previous test lease.
       if(prev.sessionId)await call("session",{action:"release",sessionId:prev.sessionId});
       await call("activate",{tabId});
-      await popup(({grant})=>grant(tabId,"standard",permissions,"lease"));
+      await popup(({grant})=>grant(tabId,"standard",allow,"lease"));
       await call("activate",{tabId});await focus();({bindingId}=await bind());
     };
     await reset();
@@ -326,6 +336,95 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     await assert.rejects(blurred.result(),/TERMINAL_FOCUS_REQUIRED/);
     assert.equal((await status()).blocked,true);assert.deepEqual(await counts(),[1,0]);
     console.log("PASS H4 · lost input focus stops quick dispatch without injecting a click");
+    // A remote program can redraw a canvas without an input event or a changed DOM row.
+    // The extra site grants permit an in-browser comparison, never an image in an MCP response.
+    const withVision=[...permissions,"terminalVision","capture"];
+    await reset(withVision);
+    const changedScreen=await draft();
+    await oneClick();
+    await until(async()=>(await status()).focused,"focused before synthetic asynchronous redraw");
+    await fixture(()=>{
+      const ctx=document.querySelector("iframe").contentDocument.querySelector("canvas").getContext("2d");
+      ctx.clearRect(0,0,560,170);ctx.fillText("different screen",14,45);
+    });
+    await submit(changedScreen.approvalId,"TERMINAL_SCREEN_CHANGED");
+    assert.deepEqual(await counts(),[1,0]);assert.equal((await status()).blocked,true);
+    assert.equal(changedScreen.screenGuard,"local");
+    assert.doesNotMatch(JSON.stringify(changedScreen),/dataUrl|image\/png|ocr|pixels|hash|digest/);
+    console.log("PASS H5 · local Canvas change after approval stops Enter and no screen data leaves the browser");
+    // A cursor can briefly blink in the composited canvas. Wait for the identical original frame,
+    // but never mask a persistent change, even if it is only the size of one character.
+    for(const blink of [true,false]){
+      await reset(withVision);
+      const sample=await draft();await oneClick();
+      await until(async()=>(await status()).focused,"focused before cursor blink");
+      await fixture(transient=>{
+        const pen=document.querySelector("iframe").contentDocument.querySelectorAll("canvas")[1].getContext("2d");
+        pen.fillStyle="white";pen.fillRect(260,27,8,18);
+        if(transient)setTimeout(()=>pen.clearRect(260,27,8,18),360);
+      },blink);
+      if(blink)assert.equal((await submit(sample.approvalId)).submitted,true);
+      else await submit(sample.approvalId,"TERMINAL_SCREEN_CHANGED");
+      assert.deepEqual(await counts(),[1,blink?1:0]);
+      await fixture(()=>document.querySelector("iframe").contentDocument.querySelectorAll("canvas")[1]
+        .getContext("2d").clearRect(0,0,560,170));
+    }
+    console.log("PASS H5 · brief cursor blink requires exact recovery, a persistent single-cell change is blocked");
+    // Count only calls to the browser screenshot boundary, never their data.
+    await workerEval(`(${(()=>{
+      const api=chrome.debugger,original=api.sendCommand;
+      globalThis.syntheticCaptureCount=0;
+      api.sendCommand=function(target,method,params){
+        if(method==="Page.captureScreenshot")globalThis.syntheticCaptureCount++;
+        return original.call(api,target,method,params);
+      };
+      globalThis.stopSyntheticCount=()=>{api.sendCommand=original;};
+    }).toString()})()`);
+    try{
+      for(const extra of [[],["capture"],["terminalVision"]]){
+        await reset([...permissions,...extra]);
+        const manual=await quick();
+        assert.equal(manual.pending.delivery.screenGuard,"manual");
+        await oneClick(true,true,"manual");
+        assert.equal((await manual.result()).screenGuard,"manual");
+        assert.deepEqual(await counts(),[1,1]);
+      }
+      assert.equal(await workerEval("syntheticCaptureCount"),0);
+      await reset(withVision);
+      const guarded=await quick();
+      assert.equal(guarded.pending.delivery.screenGuard,"local");
+      await oneClick(true,true,"local");
+      const receipt=await guarded.result();
+      assert.equal(receipt.screenGuard,"local");assert.equal(receipt.submitted,true);
+      assert.deepEqual(await counts(),[1,1]);
+      assert.ok(await workerEval("syntheticCaptureCount")>=3);
+      assert.doesNotMatch(JSON.stringify([receipt,guarded.pending]),/dataUrl|image\/png|ocr|pixels|hash|axes|geometry|reviewKey/);
+      console.log("PASS H5 · partial grants use zero screenshots, quick review reports manual or local verification");
+    }finally{await workerEval("stopSyntheticCount()");}
+    // A visible control overlapping part of the comparison strip must block before typing.
+    await reset(withVision);
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument;
+      const mask=doc.createElement("div");mask.id="test-mask";
+      mask.style.cssText="position:fixed;z-index:1000;left:50px;top:32px;width:86px;height:86px;background:white";
+      doc.body.append(mask);
+    });
+    await operation("prefill",{bindingId,text},"TERMINAL_REGION_OBSCURED");
+    assert.deepEqual(await counts(),[0,0]);
+    await fixture(()=>document.querySelector("iframe").contentDocument.getElementById("test-mask").remove());
+    await reset(withVision);
+    // If a long line has no visible echo, a cursor flash by itself cannot establish its baseline.
+    await fixture(()=>{
+      const doc=document.querySelector("iframe").contentDocument;
+      doc.querySelector("textarea").addEventListener("input",()=>{
+        const p=doc.querySelector("canvas").getContext("2d");
+        p.clearRect(0,0,560,170);p.fillRect(18,25,8,18);
+      },{once:true});
+    });
+    const invisible=await operation("prefill",{bindingId,text},"TERMINAL_DELIVERY_UNKNOWN");
+    assert.equal(invisible.state,"unknown");assert.deepEqual(await counts(),[1,0]);
+    await until(async()=>!(await call("session_status",{tabId})).currentOwner,"unknown screen relinquishes control");
+    console.log("PASS H5 · obscured region blocked before prefill, cursor-only change not mistaken for long echo");
   }finally{
     await call("close",{tabId});
     const end=await call("status");

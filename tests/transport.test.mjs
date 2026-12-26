@@ -439,7 +439,7 @@ test("control acknowledgment errors never return a single initial",async()=>{
 
 test("quick review releases the queue and never sends Enter after cancellation or disconnect",async()=>{
   socket.send(JSON.stringify({type:"hello",info:{version:manifest.version,protocolVersion:3,capabilities:[
-    "atomic-session-v1","task-window-v1","terminal-v1","terminal-quick-v1","terminal-prefill-v1","terminal-input-v1","terminal-read-v1"]},
+    "atomic-session-v1","task-window-v1","terminal-v1","terminal-quick-v1","terminal-screen-guard-v1","terminal-prefill-v1","terminal-input-v1","terminal-read-v1"]},
     controls:[]}));
   await pause(35);
   for(const [tabId,cancel] of [[761,true],[762,false]]){

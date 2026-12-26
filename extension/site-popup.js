@@ -8,6 +8,8 @@
   function filter() {
     const deny=mode.value==="deny";
     $("prefill-only").disabled=mode.value!=="standard" || !state.site.features.terminalPrefill;
+    $("prefill-guarded").disabled=$("prefill-only").disabled ||
+      !state.site.features.terminalVision || !state.site.features.capture;
     scope.options[1].disabled=deny || !state.leaseId;
     if(scope.options[1].disabled)scope.value="site";
     for(const input of $("site-groups").querySelectorAll("input"))
@@ -46,12 +48,15 @@
     message("已选择 "+count+" 项，尚未保存。");
   });
   // Preserve the operator's mode and scope. A preset never sends a grant or enables unrelated capabilities.
-  $("prefill-only").onclick=event=>{
-    if(!event.isTrusted || !state || mode.value!=="standard" || $("prefill-only").disabled)return;
+  function selectPrefill(event,guarded){
+    if(!event.isTrusted || !state || mode.value!=="standard" || event.currentTarget.disabled)return;
     const required=new Set(["terminalRead","terminalInput","terminalPrefill"]);
+    if(guarded){required.add("terminalVision");required.add("capture");}
     for(const input of $("site-groups").querySelectorAll("input"))input.checked=required.has(input.value);
-    message("已选择 3 项，尚未保存。请核对生效范围。");
-  };
+    message("已选择 "+required.size+" 项，尚未保存。请核对生效范围。");
+  }
+  $("prefill-only").onclick=event=>selectPrefill(event,false);
+  $("prefill-guarded").onclick=event=>selectPrefill(event,true);
   $("save-site").onclick=async event=>{
     if(!event.isTrusted || !state)return;
     const allow=[...$("site-groups").querySelectorAll("input:checked:not(:disabled)")].map(input=>input.value);

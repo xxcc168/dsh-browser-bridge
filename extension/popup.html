@@ -16,6 +16,8 @@
       <strong id="terminal-title"></strong>
       <p id="terminal-target"></p>
       <pre id="terminal-content" dir="ltr"></pre>
+      <!-- Always identify whether a Canvas line is being compared in this browser. -->
+      <p id="terminal-guard" hidden></p>
       <p id="terminal-warning"></p>
       <label id="terminal-manual" hidden>按画面逐字输入本次回显
         <input id="terminal-echo" type="text" maxlength="512" autocomplete="off" spellcheck="false" />
@@ -56,8 +58,13 @@
         </div>
         <!-- This only edits checkboxes. The operator still chooses the scope and saves the selection. -->
         <div class="prefill-choice">
-          <button type="button" id="prefill-only">只选预填所需权限</button>
-          <p>仅勾选终端输出、输入和单行预填。预填立即发送文字，请先确认是空白命令行、单会话且广播关闭。</p>
+          <strong>终端预填权限</strong>
+          <div class="prefill-options">
+            <button type="button" id="prefill-only">只选预填所需权限 · 3 项</button>
+            <button type="button" id="prefill-guarded">预填和画面比对 · 5 项</button>
+          </div>
+          <p>基础三项为终端输出、输入和单行预填。五项另含终端局部画面和后台与整页截图权限。比对在浏览器内完成，不调用 OCR。</p>
+          <p>预填立即发送文字。先确认空行、单会话且广播已关。选好后请保存站点权限。</p>
         </div>
         <div id="site-groups"></div>
         <p>常规操作保留脚本和表单等原有能力。只读禁止脚本、点击和写入。拒绝会停止本站控制。</p>

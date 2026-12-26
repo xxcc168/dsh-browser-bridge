@@ -29,7 +29,7 @@ async function quickPrefill(params,ctx,socket,enqueue,perform,check){
        !Number.isFinite(draft.expiresAt))throw codedError("TERMINAL_DELIVERY_UNKNOWN","未收到有效预填回执，请核对终端",{statusCode:502,definitive:false});
     ctx.record.textDispatched=true;
     const summary={quick:true,dispatched:true,submitted:false,execution:"unknown",verified:false,
-      reviewUi:draft.reviewUi,automaticRetryAllowed:false,cleanupWarning:draft.cleanupWarning};
+      reviewUi:draft.reviewUi,screenGuard:draft.screenGuard,automaticRetryAllowed:false,cleanupWarning:draft.cleanupWarning};
     check(ctx);
     timer=setTimeout(()=>resolve({decision:"expired"}),Math.max(0,draft.expiresAt-Date.now()));
     const event=await signal;

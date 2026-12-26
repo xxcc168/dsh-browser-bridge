@@ -136,6 +136,9 @@ h1 {
 #terminal-target, #terminal-content { margin:7px 0; white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext }
 #terminal-content { padding:10px; background:#153143; color:#e4fff5; font:13px/1.55 Consolas,monospace; border-radius:6px; user-select:text }
 #terminal-warning { margin:8px 0; color:#864208 }
+/* Do not display an automated-verification badge when the crop permissions are absent. */
+#terminal-guard { margin:7px 0; font-weight:600; color:#165949 }
+#terminal-guard[data-mode="manual"] { color:#874910 }
 #terminal-panel[data-kind="enter"] { border-left-color:#b72c30; background:#fffbfa }
 #terminal-panel[data-kind="enter"] #terminal-title { color:#a1262a }
 #terminal-panel #terminal-accept:enabled { background:#12665c; border-color:transparent; color:white; font-weight:600 }
@@ -154,8 +157,10 @@ h1 {
 
 /* Keep the prefill preset clearly separate from the site permission Save action. */
 .prefill-choice { margin:10px 0 6px; padding:9px; border-radius:6px; background:#f0f7f7 }
-#prefill-only { border:1px solid #81aeac; background:white; padding:5px 10px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
-#prefill-only:disabled { cursor:default }
+.prefill-options { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
+.prefill-options button { flex:1 0 auto; border:1px solid #81aeac; background:white; padding:6px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
+.prefill-options button:hover:enabled { background:#dff2ee }
+.prefill-options button:disabled { cursor:default; opacity:.6 }
 .prefill-choice p { margin:6px 0 0 }
 /* Separate the worker receipt from the unsaved selection below it. */
 #site-summary { margin:8px 0; font-weight:600; color:#19534e }

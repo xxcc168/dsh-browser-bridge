@@ -8,6 +8,7 @@
   const reset=()=>{
     version++;clearTimeout(expiry);current=null;panel.hidden=true;consent.checked=false;echo.value="";echo.disabled=false;
     feedback.textContent="";delete feedback.dataset.done;yes.disabled=true;no.disabled=true;
+    $("terminal-guard").hidden=true;$("terminal-guard").textContent="";
     $("terminal-content").textContent="";$("terminal-target").textContent="";
   };
   function enabled(){
@@ -47,6 +48,11 @@
     panel.dataset.prefilled=String(prefilled);
     if(prefilled){
       $("terminal-title").textContent="核对终端输入";
+      // Even a visual match cannot confirm command text or replace the operator's approval.
+      const guard=$("terminal-guard");
+      guard.hidden=false;guard.dataset.mode=r.screenGuard || "manual";
+      guard.textContent=r.screenGuard==="local"?"本机画面比对已开启 · 请逐字核对":
+        r.screenGuard==="text"?"文字回显已匹配 · 请核对整行":"仅人工核对 · 未启用画面比对";
       // The popup itself restores focus. Clicking the terminal to dismiss it invalidates the line.
       $("terminal-warning").textContent=(r.quick?"快捷模式，批准后立即复核并发送回车。":"批准后由当前任务复核并发送回车。")+
         "核对整行和目标，确保广播关闭且没有密码提示。不要点击终端、按键或滚动。拒绝后文字会保留。";
