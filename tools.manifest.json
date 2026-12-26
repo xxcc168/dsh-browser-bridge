@@ -38,7 +38,12 @@
       "description": "查看服务、扩展和心跳状态",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "full": {
+            "type": "boolean",
+            "description": "完整诊断"
+          }
+        },
         "required": [],
         "additionalProperties": false
       },
@@ -1750,6 +1755,10 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "full": {
+            "type": "boolean",
+            "description": "完整诊断"
           }
         },
         "required": [
@@ -1868,6 +1877,10 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "full": {
+            "type": "boolean",
+            "description": "完整诊断"
           }
         },
         "required": [

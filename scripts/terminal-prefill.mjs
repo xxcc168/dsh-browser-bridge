@@ -45,10 +45,11 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
       assert.deepEqual(await evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(f=>f.value).sort()'),
         [...permissions,"capture","terminalVision"].sort());
       assert.equal(await evaluate('$("site-scope").value'),"lease");
-      assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
+      // Inspect the full permission matrix before saving, independent of the default summary.
+      assert.equal((await call("session_status",{tabId,full:true})).site.features.terminalPrefill.allowed,false);
       await clickElement('$("prefill-only")');
       assert.deepEqual(await evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(f=>f.value).sort()'),[...permissions].sort());
-      assert.equal((await call("session_status",{tabId})).site.features.terminalPrefill.allowed,false);
+      assert.equal((await call("session_status",{tabId,full:true})).site.features.terminalPrefill.allowed,false);
       await clickElement('$("save-site")');
       await until(()=>evaluate('$("site-feedback").textContent.startsWith("已保存")'),"saved prefill only");
       // Reflect the actual worker receipt, not just the operator's pre-save selection.

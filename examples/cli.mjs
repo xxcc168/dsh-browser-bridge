@@ -23,6 +23,13 @@ export async function main(argv=process.argv.slice(2)) {
       const pos=rest.filter(s=>!s.startsWith("--"));
       const flag=k=>rest.find(s=>s.startsWith("--"+k+"="))?.slice(k.length+3);
       args={};
+      // Explicit diagnostic flags override DSH_BRIDGE_FULL_STATUS for just this invocation.
+      if(["status","session_status","ensure_session"].includes(cmd)){
+        const modes=rest.filter(v=>/^--(?:full|brief)(?:=|$)/.test(v));
+        if(modes.length>1 || modes[0]?.includes("="))
+          throw Object.assign(Error("仅指定 --full 或 --brief"),{code:"INVALID_ARGUMENT"});
+        if(modes.length)args.full=modes[0]==="--full";
+      }
       if(!["status","tabs","open","search","request_status","session"].includes(cmd))args.tabId=Number(pos[0]);
       if(cmd==="tabs")args.activeOnly=rest.includes("--active");
       if(cmd==="open") {

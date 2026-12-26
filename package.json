@@ -27,7 +27,7 @@
     "mcp": "node examples/mcp-server.mjs",
     "cli": "node examples/cli.mjs",
     "check": "node scripts/check.mjs && node selfcheck.mjs",
-    "test": "node --test tests/behavior.test.mjs tests/control.test.mjs tests/extension-control.test.mjs tests/native-dialog.test.mjs tests/popup.test.mjs tests/runtime.test.mjs tests/transport.test.mjs tests/site.test.mjs tests/terminal.test.mjs tests/observation.test.mjs tests/input.test.mjs tests/capture.test.mjs tests/files.test.mjs tests/handoff.test.mjs",
+    "test": "node --test tests/behavior.test.mjs tests/control.test.mjs tests/extension-control.test.mjs tests/native-dialog.test.mjs tests/popup.test.mjs tests/runtime.test.mjs tests/transport.test.mjs tests/site.test.mjs tests/terminal.test.mjs tests/token.test.mjs tests/observation.test.mjs tests/input.test.mjs tests/capture.test.mjs tests/files.test.mjs tests/handoff.test.mjs",
     "test:terminal": "node scripts/native-dialog-smoke.mjs --terminal-only",
     "test:native-browser": "node scripts/native-dialog-smoke.mjs",
     "test:live-browser": "node scripts/live-browser-smoke.mjs",
