@@ -16,10 +16,49 @@ const inner=`<!doctype html><meta charset="utf-8"><title>PRIVATE_CHILD</title>
 canvas{position:absolute;top:0;left:0}.xterm-helper-textarea{opacity:0;position:absolute;width:1px;height:1px;pointer-events:none}</style>
 <div class="xterm"><div class="xterm-screen"><canvas width="560" height="170"></canvas><canvas width="560" height="170"></canvas></div>
 <div class="xterm-viewport"></div><textarea class="xterm-helper-textarea" aria-label="Terminal input"></textarea></div>`;
+// A same-origin ordinary form is permitted under site policy. A different origin is not.
+const forms=`<!doctype html><style>iframe{margin:48px;border:4px solid #abc;width:500px;height:180px}</style>
+<iframe src="/child"></iframe><iframe id="foreign"></iframe>
+<script>document.querySelector('#foreign').src=location.origin.replace("127.0.0.1","localhost")+"/child"</script>`;
+const child=`<!doctype html><input id="field"><button id="save">Save</button><output id="result"></output>
+<script>
+let n=0,keys=0;
+document.querySelector("#field").onkeydown=e=>{if(e.isTrusted && e.key==="ArrowLeft")keys++;};
+document.querySelector("#save").onclick=e=>{if(e.isTrusted)document.querySelector("#result").textContent=
+ document.querySelector("#field").value+" "+(++n)+" "+keys;};
+</script>`;
+async function checkForm({call,origin,popup,until}){
+  const {id:tabId}=await call("open",{url:origin+"/forms",active:true});
+  try{
+    await popup(({grant})=>grant(tabId,"standard",["input"]));
+    const on=(tool,args={},code)=>call(tool,{tabId,...args},code);
+    await on("activate");
+    const child=await until(async()=>(await on("frames")).frames.find(f=>f.url===origin+"/child"),"ordinary frame");
+    const target={mode:"trusted",frameId:child.frameId,documentId:child.documentId};
+    const field={...target,selector:"#field"};
+    assert.ok((await on("type",{...field,text:"DSH-2"})).verified);
+    await on("key",{...field,key:"ArrowLeft"});
+    await on("click",{...target,selector:"#save"});
+    await on("wait",{frameId:child.frameId,selector:"#result",contains:"DSH-2 1 1",timeout:2000});
+    // Assert against the public browser surface, including a completely different origin on the loopback host.
+    const foreign=await until(async()=>(await on("frames")).frames.find(f=>f.url?.startsWith("http://localhost:")),"foreign child");
+    await on("type",{...field,text:"BAD",documentId:foreign.documentId,frameId:foreign.frameId},"FRAME_UNSUPPORTED");
+    await on("type",{...field,text:"BAD",documentId:"stale"},"STALE_DOCUMENT");
+    await on("type",{...field,text:"BAD",documentId:undefined},"FRAME_DOCUMENT_REQUIRED");
+    await on("eval",{expression:'document.querySelector("iframe").style.transform="scale(0.8)"'});
+    await on("click",{...target,selector:"#save"},"FRAME_GEOMETRY_UNSUPPORTED");
+    await on("eval",{expression:'(()=>{document.querySelector("iframe").style.transform="none"; document.body.insertAdjacentHTML("beforeend",\'<div style="position:fixed;inset:0;z-index:9"></div>\');return true})()'});
+    await on("click",{...target,selector:"#save"},"TARGET_OCCLUDED");
+    const proof=await on("extract",{frameId:child.frameId,selector:"#result"});
+    assert.equal(proof.items[0].text,"DSH-2 1 1");
+    console.log("PASS G2 · foreign origin, missing/wrong document, transformed and covered frame refused");
+    console.log("PASS G2 · same-origin focused text, trusted key and translated pointer with 1 receipt");
+  }finally{await call("close",{tabId});}
+}
 export async function verifyTerminals({base,root,popup,workerEval,until,delay,connection,temporary}){
   const server=createServer((req,res)=>{
     res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});
-    res.end(req.url.startsWith("/luna/")?parent:req.url.startsWith("/koko/connect/")?inner:"");
+    res.end(req.url==="/forms"?forms:req.url==="/child"?child:req.url.startsWith("/luna/")?parent:req.url.startsWith("/koko/connect/")?inner:"");
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const origin="http://127.0.0.1:"+server.address().port,agentId=randomUUID();
@@ -37,12 +76,17 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
   try{
     await client.connect(new StdioClientTransport({command:process.execPath,args:[join(root,"examples","mcp-server.mjs")],env,stderr:"pipe"}));
     await until(async()=>(await call("status")).connected,"isolated terminal browser");
+    await checkForm({call,origin,popup,until});
     tabId=(await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true})).id;
     const terminal=(operation,params={},code)=>call("terminal",{tabId,operation,...params},code);
     await call("wait",{tabId,selector:"iframe",state:"visible",timeout:5000});
     const inspect=await until(async()=>{const s=await terminal("inspect");return s.terminals.length===1&&s;},"nested terminal");
     assert.equal(inspect.kind,"jumpserver-luna");assert.equal(inspect.terminals[0].component,"koko-xterm");
     assert.equal(inspect.terminals[0].canvasLayers,2);assert.equal(inspect.terminals[0].textRows,false);
+    // A terminal must not be treated as an ordinary same-origin form.
+    const gate=inspect.terminals[0];
+    await call("type",{tabId,frameId:gate.frameId,documentId:gate.documentId,mode:"trusted",
+      selector:"textarea",text:"blocked"},"TERMINAL_REVIEW_REQUIRED");
     const frames=await call("frames",{tabId}),status=await call("session_status",{tabId});
     assert.doesNotMatch(JSON.stringify([inspect,frames,status.tab,await call("tabs")]),/PRIVATE|login_to|login_account|token=/);
     const receipt=await call("request_status",{requestId:inspect.requestId});

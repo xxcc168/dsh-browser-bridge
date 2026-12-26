@@ -56,7 +56,7 @@ async function connect(force = false) {
       setStatus(true, "已连接");
       void Promise.all([controlReady,siteReady,debugReady,viewportReady]).then(()=>send(sock,{type:"hello",...controlSnapshot(),nativeDialogs:nativeDialogList(),info:{
         name:chrome.runtime.getManifest().name,version:chrome.runtime.getManifest().version,
-        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1","terminal-v1",...[...featureGroups.values()].map(group=>group.capability)],
+        protocolVersion:3,capabilities:["exclusive-control","user-stop","idle-release","deadline","frames","batch-actions","atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","search-probe-v1","terminal-v1","frame-input-v1",...[...featureGroups.values()].map(group=>group.capability)],
       }}));
       send(sock, {type:"ping",t:Date.now()});
       heartbeatTimer = setInterval(heartbeat, 15000);

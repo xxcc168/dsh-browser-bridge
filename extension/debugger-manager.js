@@ -118,7 +118,15 @@ cleanupHooks.add((id,reason)=>{
 // The same checks run again before every CDP input, and after waits or cross-process reads.
 async function executeEnhanced(cmd,tab,feature) {
   const id=tab.id,epoch=tabGeneration(id),url=tab.url;
-  if(cmd.frameId!==undefined && cmd.frameId!==0)throw new Error("FRAME_UNSUPPORTED: 此能力仅支持顶层文档");
+  const frame=cmd.frameId ?? 0;
+  if(frame!==0){
+    // Only ordinary CSS-targeted input can be translated. AX handles, drag paths and image coordinates are top-level.
+    if(feature.group!=="input" || !["click","type","hover","key"].includes(cmd.action) || !cmd.selector ||
+       cmd.mode!=="trusted" || cmd.basisId || cmd.ref || cmd.name!==undefined || cmd.role!==undefined || cmd.editor)
+      throw Error("FRAME_UNSUPPORTED: 子页可信输入需要单一 CSS 定位");
+    if(publicTabLocation(tab).redacted)throw Error("TERMINAL_REVIEW_REQUIRED: 运维页须通过终端确认流程");
+    if(!cmd.documentId)throw Error("FRAME_DOCUMENT_REQUIRED: 先用 browser_frames 确认当前子文档");
+  }
   if(cmd.expectedUrl!==undefined && cmd.expectedUrl!==url)throw new Error("STALE_PAGE: URL 已变化");
   const check=()=>{
     ownsCommand({command:cmd,leaseId:cmd.leaseId,owner:cmd.owner});
@@ -130,6 +138,7 @@ async function executeEnhanced(cmd,tab,feature) {
     check();
     const current=await chrome.tabs.get(id);
     checkTaskWindow(tab.windowId,current.windowId);
+    if(frame && !current.active)throw Error("FOCUS_CHANGED: 请先激活目标标签");
     if(current.url!==url || (current.pendingUrl && current.pendingUrl!==url))throw new Error("STALE_PAGE: 页面正在切换");
     check();return current;
   };
@@ -137,17 +146,23 @@ async function executeEnhanced(cmd,tab,feature) {
   await guard();
   if(!feature.passive) {
     assertNativeDialogClear(id);
-    const [probe]=await chrome.scripting.executeScript({target:{tabId:id,frameIds:[0]},func:()=>({url:location.href})});
-    if(!probe?.documentId || probe.result?.url!==url || (cmd.documentId!==undefined && cmd.documentId!==probe.documentId))
+    const [probe]=await chrome.scripting.executeScript({target:{tabId:id,frameIds:[frame]},func:()=>({url:location.href})});
+    if(!probe?.documentId || probe.frameId!==frame || !probe.result?.url)throw Error("FRAME_UNAVAILABLE");
+    if(frame){
+      if(siteOrigin(probe.result.url)!==ctx.origin)throw Error("FRAME_UNSUPPORTED: 仅限同源子页");
+      if(publicTabLocation(probe.result).redacted)throw Error("TERMINAL_REVIEW_REQUIRED");
+      checkSite(id,probe.result.url,false,"input");
+    }
+    if((!frame && probe.result.url!==url) || (cmd.documentId!==undefined && cmd.documentId!==probe.documentId))
       throw new Error("STALE_DOCUMENT: 请重新获取文档或控件快照");
-    ctx.documentId=probe.documentId;
+    ctx.documentId=probe.documentId;ctx.frameId=frame;
     const running=runningControls.get(cmd.commandId);
     if(running){running.documentId=probe.documentId;await persistControls();}
     ctx.inject=async(func,args=[],world="ISOLATED")=>{
       await guard();check();assertNativeDialogClear(id);
       const [result]=await chrome.scripting.executeScript({target:{tabId:id,documentIds:[ctx.documentId]},func,args,world});
       check();
-      if(!result || result.documentId!==ctx.documentId || result.frameId!==0 || result.error)throw new Error("STALE_DOCUMENT");
+      if(!result || result.documentId!==ctx.documentId || result.frameId!==frame || result.error)throw new Error("STALE_DOCUMENT");
       return result.result;
     };
   }
@@ -158,6 +173,7 @@ async function executeEnhanced(cmd,tab,feature) {
   };
   ctx.send=async(token,method,params)=>{
     await guard();check();assertNativeDialogClear(id);
+    if(ctx.confirmChild)await ctx.confirmChild();
     const value=await debugCommand(token,method,params);
     check();checkDebugger(token);return value;
   };

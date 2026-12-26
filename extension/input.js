@@ -37,6 +37,8 @@ function inspectInput(request) {
   const basis=()=>({width:innerWidth,height:innerHeight,scrollX,scrollY,dpr:devicePixelRatio,scale:visualViewport?.scale || 1,
     offsetX:visualViewport?.offsetLeft || 0,offsetY:visualViewport?.offsetTop || 0});
   try {
+    if(request.child && (location.origin!==request.origin || document.querySelector(".xterm")))
+      return failure("FRAME_UNSUPPORTED");
     if(protectedNode(document.activeElement))return failure("CONTROL_UI_PROTECTED");
     if(point && !valid(point))return failure("COORDINATE_OUT_OF_BOUNDS");
     if(point && touchesBanner(point))return failure("CONTROL_UI_PROTECTED");
@@ -75,6 +77,28 @@ function inspectInput(request) {
     const hit=document.elementFromPoint(x,y);
     if(touchesBanner({x,y}) || protectedNode(hit))return failure("CONTROL_UI_PROTECTED");
     if(!hit || !(el===hit || el.contains(hit)) || unsafe(hit))return failure("TARGET_OCCLUDED");
+    // CDP uses the top viewport. Recompute every ancestor hit and offset on each inspection.
+    // Never send a pointer through an overlay, a scaled frame or a cross-origin ancestor.
+    let tx=x,ty=y;
+    if(request.child){
+      let w=window;
+      for(let depth=0;w!==w.top;depth++){
+        const frame=w.frameElement;
+        if(!frame || depth>=8 || w.parent.location.origin!==request.origin)return failure("FRAME_UNSUPPORTED");
+        const box=frame.getBoundingClientRect(),parentWindow=w.parent,css=parentWindow.getComputedStyle(frame);
+        if(Math.abs(box.width-frame.offsetWidth)>0.5 || Math.abs(box.height-frame.offsetHeight)>0.5 ||
+           w.visualViewport?.scale!==1)return failure("FRAME_GEOMETRY_UNSUPPORTED");
+        for(let node=frame;node;node=node.parentElement){
+          const s=parentWindow.getComputedStyle(node);
+          if(s.transform!=="none" || s.perspective!=="none" || s.rotate!=="none" || s.scale!=="none" ||
+             s.opacity==="0" || parseFloat(s.zoom)!==1)return failure("FRAME_GEOMETRY_UNSUPPORTED");
+        }
+        tx+=box.left+frame.clientLeft+parseFloat(css.paddingLeft);
+        ty+=box.top+frame.clientTop+parseFloat(css.paddingTop);
+        if(parentWindow.document.elementFromPoint(tx,ty)!==frame)return failure("TARGET_OCCLUDED");
+        w=parentWindow;
+      }
+    }
     if(phase==="prepare") {
       if(action==="type") {
         if(el.readOnly || !el.matches("textarea,input[type=text],input:not([type]),input[type=search],input[type=tel],input[type=url]"))
@@ -86,7 +110,8 @@ function inspectInput(request) {
     // Keep identity local to this document. A selector matching a replacement node is not the same target.
     const ids=globalThis.__dshInputIdsV3 ??= {map:new WeakMap(),next:0};
     if(!ids.map.has(el))ids.map.set(el,++ids.next);
-    const result={x,y,width:rect.width,height:rect.height,tag:el.tagName,nodeId:ids.map.get(el),basis:basis(),focused:document.activeElement===el};
+    const result={x:tx,y:ty,width:rect.width,height:rect.height,tag:el.tagName,nodeId:ids.map.get(el),basis:basis(),
+      focused:document.activeElement===el && (!request.child || document.hasFocus())};
     if(phase==="prepare" && action==="type" && !request.clear)result.prefix=String(el.value);
     if(phase==="verifyType"){
       const actual=String(el.value);result.length=actual.length;result.verified=actual===request.expectedValue;
@@ -111,7 +136,7 @@ function inputPoint(ctx,x,y) {
   return {point:{x,y},basis:b};
 }
 async function inspect(ctx,args) {
-  const result=await ctx.inject(inspectInput,[args]);
+  const result=await ctx.inject(inspectInput,[ctx.frameId?{...args,child:true,origin:ctx.origin}:args]);
   if(!result || result.error)throw new Error(result?.error || "INSPECTION_FAILED");
   if(args.expectedBasis && !sameBasis(args.expectedBasis,result.basis))throw new Error("STALE_COORDINATES: 视口、缩放或滚动已变化");
   return result;
@@ -149,6 +174,11 @@ async function dispatchTrusted(ctx,token,ax) {
     const last=await inspect(ctx,options);stable(current,last);
     if(ax)await confirmAX(ctx,token,ax);
     return last;
+  };
+  // Recheck the actual child after the last asynchronous tab lookup, just before dispatch to the tab.
+  if(ctx.frameId)ctx.confirmChild=async()=>{
+    const last=await again();
+    if(["type","key"].includes(cmd.action) && !last.focused)throw Error("FOCUS_CHANGED");
   };
   if(cmd.action==="type" && cmd.editor)return writeEditor(ctx,options);
   if(cmd.action==="key" || cmd.action==="type")return sendTextOrKey(ctx,token,options,again);
@@ -188,6 +218,7 @@ async function sendPointer(ctx,token,position,again) {
   const moves=[];let pressed=false,releasing=false;
   try {
     await ctx.guard();ctx.check();assertNativeDialogClear(ctx.id);checkDebugger(token);
+    if(ctx.confirmChild)await ctx.confirmChild();
     pressed=true;await debugCommand(token,method,down);ctx.check();
     // Pace bounded moves without serializing the renderer's coalesced acknowledgements.
     for(let i=1;i<=steps;i++) {
@@ -200,6 +231,7 @@ async function sendPointer(ctx,token,position,again) {
     if(!steps)await again();
     else await inspect(ctx,{phase:"path",point:end,expectedBasis:position.basis});
     await ctx.guard();ctx.check();assertNativeDialogClear(ctx.id);checkDebugger(token);
+    if(ctx.confirmChild)await ctx.confirmChild();
     releasing=true;await debugCommand(token,method,up);pressed=false;
     if((await Promise.all(moves)).includes(false))throw new Error("MOVE_ACK_MISSING");
   }catch(error) {

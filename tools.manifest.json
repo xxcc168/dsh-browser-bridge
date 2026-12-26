@@ -479,7 +479,7 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
           },
           "basisId": {
             "type": "string",
@@ -597,7 +597,7 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
           },
           "editor": {
             "type": "string",
@@ -708,7 +708,7 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
           },
           "selector": {
             "type": "string",
@@ -1293,7 +1293,7 @@
           "documentId": {
             "type": "string",
             "maxLength": 128,
-            "description": "期望顶层文档 id"
+            "description": "定位文档。可信模式的子页必须为同源、CSS 单目标，提供 browser_frames 返回的 frameId 与 documentId"
           },
           "basisId": {
             "type": "string",
