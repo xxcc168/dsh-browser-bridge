@@ -52,5 +52,112 @@ async function inspectTerminal(cmd,tab) {
 }
 async function runTerminal(cmd,tab){
   if(cmd.operation==="inspect")return inspectTerminal(cmd,tab);
+  if(cmd.operation==="bind")return bindTerminal(cmd,tab);
+  if(cmd.operation==="status"){
+    const {binding,view}=await checkedTerminal(cmd,tab);
+    return {...bindingSummary(binding,view),valid:true};
+  }
   throw Error("INVALID_ARGUMENT: 未知终端操作");
+}
+
+// Bindings live only in this worker. A lease, policy or navigation change also discards pending approvals.
+const terminalBindings=new Map();
+cleanupHooks.add(id=>{terminalBindings.delete(id);});
+function expireTerminalBindings(){
+  for(const [id,b] of terminalBindings)if(b.expiresAt<=Date.now())terminalBindings.delete(id);
+}
+
+// Only read UI identity indicators. Do not inspect transport traffic, credentials or terminal history.
+// Both the selected asset and the actual frame/root must stay the same across every operation.
+function terminalIdentity(origin){
+  if(location.origin!==origin || top.location.origin!==origin || (window!==top && parent!==top))
+    return {error:"FRAME_UNSUPPORTED"};
+  const host=top.document,frame=window.frameElement;
+  const shown=el=>!!el?.getClientRects().length && el.ownerDocument.defaultView.getComputedStyle(el).visibility!=="hidden";
+  const roots=document.querySelectorAll(".xterm"),root=roots[0],screen=root?.querySelector(".xterm-screen");
+  if(roots.length!==1 || !shown(screen) || (frame && !shown(frame)))return {error:"TERMINAL_NOT_VISIBLE"};
+  const input=root.querySelector("textarea.xterm-helper-textarea");
+  const broadcast='[data-broadcast="true"],[data-broadcast="on"],[data-broadcast="1"],.broadcast-active,.broadcast.active,'+
+    '[aria-pressed="true"]:is([title*="广播"],[aria-label*="广播"],[aria-label*="broadcast" i],[title*="broadcast" i]),'+
+    '[role=switch][aria-checked=true]:is([aria-label*="广播"],[aria-label*="broadcast" i])';
+  if([host,document].some(d=>d.querySelector(broadcast)))return {error:"TERMINAL_BROADCAST"};
+  const selected=[...host.querySelectorAll('[role="tab"][aria-selected=true],.nav-tabs .active,.ant-tabs-tab-active,.mat-mdc-tab.mdc-tab--active')].filter(shown);
+  if(selected.length>1 || (frame && [...host.querySelectorAll("iframe")].filter(shown).length!==1))
+    return {error:"TERMINAL_AMBIGUOUS"};
+  const params=new URL(top.location.href).searchParams;
+  const markers=[...new Set([host,document].flatMap(d=>[...d.querySelectorAll("[data-asset-id],[data-account-id],[data-session-id]")].filter(shown)))];
+  const values=key=>[...new Set(markers.map(el=>el.getAttribute("data-"+key+"-id")).filter(Boolean))];
+  const assets=values("asset"),accounts=values("account"),sessions=values("session");
+  if(assets.length>1 || accounts.length>1 || sessions.length>1 ||
+     params.getAll("login_to").length>1 || params.getAll("login_account").length>1)return {error:"TERMINAL_AMBIGUOUS"};
+  // Refuse a new binding too when the selected host or account contradicts the launch link.
+  if((assets[0] && params.has("login_to") && assets[0]!==params.get("login_to")) ||
+     (accounts[0] && params.has("login_account") && accounts[0]!==params.get("login_account")))
+    return {error:"TERMINAL_TARGET_CHANGED"};
+  const asset=assets[0] || params.get("login_to"),account=accounts[0] || params.get("login_account");
+  const ids=globalThis.__dshTerminalIds ??= {map:new WeakMap(),seq:0};
+  const nodeKey=el=>{if(!el)return 0;if(!ids.map.has(el))ids.map.set(el,++ids.seq);return ids.map.get(el);};
+  const focus=!!input && document.activeElement===input && document.hasFocus() && (!frame || host.activeElement===frame);
+  const label=(selected[0]?.innerText || frame?.getAttribute("title") || "").trim().slice(0,128);
+  const validId=s=>typeof s==="string" && !!s.trim() && s.length<=160 && !/[\x00-\x1f]/.test(s);
+  const known=validId(asset)&&validId(account);
+  // Only these short hints go to the extension-owned review dialog, never to MCP or the request log.
+  const hint=s=>validId(s)?"…"+s.slice(-6):"未知";
+  return {identity:[asset,account,sessions[0],params.get("login_to"),params.get("login_account"),label,
+    nodeKey(root),nodeKey(screen),nodeKey(input),location.pathname,top.location.pathname],
+    hints:{asset:hint(asset),account:hint(account),label},known,focused:focus,
+    broadcastOff:!!host.querySelector('[data-broadcast="off"],[data-broadcast="false"],[data-broadcast="0"]'),
+    input:!!input && !input.readOnly && !input.disabled,hasFrame:!!frame};
+}
+
+async function terminalInject(binding,func,args=[]){
+  const {tabId,documentId,frameId}=binding;
+  const [item]=await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},func,args})
+    .catch(()=>{throw Error("STALE_DOCUMENT: 终端子页面已更换");});
+  if(!item?.result || item.frameId!==frameId || item.documentId!==documentId)throw Error("STALE_DOCUMENT");
+  if(item.result.error)throw Error(item.result.error);
+  return item.result;
+}
+function bindingSummary(b,view){
+  return {bindingId:b.id,expiresAt:b.expiresAt,frameId:b.frameId,documentId:b.documentId,identityConfirmed:view.known,
+    focused:view.focused,inputPresent:view.input,broadcast:view.broadcastOff?"off":"unconfirmed"};
+}
+async function measureTerminal(cmd,tab,b){
+  const guard=terminalGuard(cmd,tab);
+  const state=await inspectTerminal(cmd,tab);
+  if(state.ambiguous || state.terminals.length!==1)throw Error("TERMINAL_AMBIGUOUS");
+  const slot=state.terminals[0];
+  if(state.documentId!==b.topDocumentId || slot.documentId!==b.documentId || slot.frameId!==b.frameId)
+    throw Error("STALE_DOCUMENT: 终端文档不匹配");
+  const view=await terminalInject(b,terminalIdentity,[b.origin]);
+  const fingerprint=await digestText(JSON.stringify(view.identity));
+  const active=await guard();
+  if(!active.active)throw Error("FOCUS_CHANGED: 请先激活运维标签");
+  if(b.epoch!==tabGeneration(tab.id) || (b.fingerprint && b.fingerprint!==fingerprint))
+    throw Error("TERMINAL_TARGET_CHANGED: 当前终端、资产或账号已更换");
+  return {view,fingerprint};
+}
+async function bindTerminal(cmd,tab){
+  if(!Number.isInteger(cmd.frameId)||!cmd.documentId||!cmd.topDocumentId)throw Error("INVALID_ARGUMENT: 先检查终端，提供框架及两个文档标识");
+  const b={id:crypto.randomUUID(),tabId:tab.id,owner:cmd.owner,leaseId:cmd.leaseId,epoch:tabGeneration(tab.id),
+    origin:siteOrigin(tab.url),frameId:cmd.frameId,documentId:cmd.documentId,topDocumentId:cmd.topDocumentId,
+    expiresAt:Date.now()+300000};
+  const {view,fingerprint}=await measureTerminal(cmd,tab,b);
+  if(!view.known)throw Error("TERMINAL_IDENTITY_UNKNOWN: 无法确认资产和账号，保留结构检查");
+  b.fingerprint=fingerprint;
+  terminalBindings.set(tab.id,b);
+  return bindingSummary(b,view);
+}
+async function checkedTerminal(cmd,tab){
+  const b=terminalBindings.get(tab.id);
+  if(!b || b.id!==cmd.bindingId || b.owner!==cmd.owner || b.leaseId!==cmd.leaseId || Date.now()>=b.expiresAt)
+    throw Error("TERMINAL_BINDING_EXPIRED: 请重新检查并绑定");
+  try{
+    const {view}=await measureTerminal(cmd,tab,b);
+    if(terminalBindings.get(tab.id)!==b || Date.now()>=b.expiresAt)throw Error("TERMINAL_BINDING_EXPIRED");
+    return {binding:b,view};
+  }catch(err){
+    if(terminalBindings.get(tab.id)===b)terminalBindings.delete(tab.id);
+    throw err;
+  }
 }

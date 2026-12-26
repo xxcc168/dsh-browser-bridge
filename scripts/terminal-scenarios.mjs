@@ -9,7 +9,7 @@ import {StdioClientTransport} from "@modelcontextprotocol/sdk/client/stdio.js";
 // A visual terminal simulation only. No real account, credential, shell or remote connection.
 const parent=`<!doctype html><meta charset="utf-8"><title>PRIVATE_TITLE</title>
 <style>body{margin:0;font:16px system-ui;background:#e7eef5}header{padding:12px}iframe{border:0;width:90vw;height:340px;margin:6px 24px;background:white}</style>
-<header>DSH · 本机终端样本　<input placeholder="普通查询框"></header>
+<header data-broadcast="off" data-asset-id="PRIVATE_HOST" data-account-id="PRIVATE_ACCOUNT">DSH · 本机终端样本　<input placeholder="普通查询框"></header>
 <iframe title="演示会话" src="/koko/connect/?token=PRIVATE_TOKEN"></iframe>`;
 const inner=`<!doctype html><meta charset="utf-8"><title>PRIVATE_CHILD</title>
 <style>body{margin:8px;font:16px system-ui}.xterm{position:relative}.xterm-screen{width:560px;height:170px;background:#102835}
@@ -92,6 +92,37 @@ export async function verifyTerminals({base,root,popup,workerEval,until,delay,co
     const receipt=await call("request_status",{requestId:inspect.requestId});
     assert.equal(receipt.result.retained,false);
     console.log("PASS G1 · same-origin KoKo iframe, xterm canvas, no connection identifiers or cached results");
+    // An independent simulated user changes a label without moving the address or replacing the document.
+    const fixture=fn=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${fn.toString()}}).then(([r])=>r.result)`);
+    const target={frameId:gate.frameId,documentId:gate.documentId,topDocumentId:inspect.documentId};
+    const bind=()=>terminal("bind",target);
+    const first=await bind(),proof={bindingId:first.bindingId};
+    assert.ok(proof.bindingId && first.identityConfirmed);assert.doesNotMatch(JSON.stringify(first),/PRIVATE|login_to/);
+    assert.equal((await terminal("status",proof)).valid,true);
+    await fixture(()=>{document.querySelector("header").dataset.assetId="CHANGED";});
+    await terminal("status",proof,"TERMINAL_TARGET_CHANGED");
+    await terminal("bind",target,"TERMINAL_TARGET_CHANGED");
+    await fixture(()=>{document.querySelector("header").dataset.assetId="PRIVATE_HOST";});
+    await terminal("status",proof,"TERMINAL_BINDING_EXPIRED");
+    const second=await bind();
+    await fixture(()=>{document.querySelector("header").dataset.broadcast="on";});
+    await terminal("status",{bindingId:second.bindingId},"TERMINAL_BROADCAST");
+    await fixture(()=>{document.querySelector("header").dataset.broadcast="off";});
+    const account=await bind();
+    await fixture(()=>{document.querySelector("header").dataset.accountId="OTHER";});
+    await terminal("status",{bindingId:account.bindingId},"TERMINAL_TARGET_CHANGED");
+    await fixture(()=>{document.querySelector("header").dataset.accountId="PRIVATE_ACCOUNT";});
+    const detached=await bind();
+    await fixture(()=>{document.querySelector("iframe").contentDocument.querySelector(".xterm").replaceWith(
+      document.querySelector("iframe").contentDocument.querySelector(".xterm").cloneNode(true));});
+    await terminal("status",{bindingId:detached.bindingId},"TERMINAL_TARGET_CHANGED");
+    const stale=await terminal("bind",{...target,documentId:"expired"},"STALE_DOCUMENT");
+    assert.equal(stale.state,"failed");assert.equal((await call("session_status",{tabId})).sessionId,status.sessionId);
+    const old=await bind();
+    await call("session",{action:"release",sessionId:status.sessionId});
+    await terminal("status",{bindingId:old.bindingId},"TERMINAL_BINDING_EXPIRED");
+    console.log("PASS G3 · account conflict, replaced DOM, expired document and released lease refused");
+    console.log("PASS G3 · target binding, same-document host switch, stale token, broadcast stop");
   }finally{
     if(tabId!==undefined)await call("close",{tabId}).catch(()=>{});
     await client.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

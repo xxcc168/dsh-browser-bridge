@@ -579,7 +579,7 @@ chrome.alarms.create("dsb-keepalive",{periodInMinutes:0.5});
 chrome.runtime.onInstalled?.addListener(()=>void connect());
 chrome.runtime.onStartup?.addListener(()=>void connect());
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="dsb-keepalive") {heartbeat();void controlTick();}});
-setInterval(()=>void controlTick(),1000);
+setInterval(()=>{expireTerminalBindings();void controlTick();},1000);
 // User activation or rearrangement permanently protects a temporary page, even if it later returns to the background.
 chrome.tabs.onActivated?.addListener(({tabId})=>protectTaskPage(tabId,"activated"));
 chrome.tabs.onMoved?.addListener(tabId=>protectTaskPage(tabId,"moved"));

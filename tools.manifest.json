@@ -2531,7 +2531,7 @@
     {
       "name": "browser_terminal",
       "title": "网页终端",
-      "description": "只读识别 JumpServer 工作台、Luna、KoKo 及 xterm 组件。仅返回结构和焦点，不返回终端内容或连接地址。",
+      "description": "inspect 只读识别网页终端。bind 绑定唯一资产、账号和文档，status 复核目标。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2544,7 +2544,9 @@
           "operation": {
             "type": "string",
             "enum": [
-              "inspect"
+              "inspect",
+              "bind",
+              "status"
             ],
             "description": "终端操作"
           },
@@ -2565,6 +2567,27 @@
           "agentName": {
             "type": "string",
             "description": "任务展示名"
+          },
+          "frameId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "bind 需提供 inspect 返回的目标 frameId"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "目标子文档 ID"
+          },
+          "topDocumentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "inspect 顶层 documentId"
+          },
+          "bindingId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "bind 返回的临时会话标识"
           }
         },
         "required": [

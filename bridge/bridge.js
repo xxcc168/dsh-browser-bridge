@@ -106,7 +106,7 @@ wss.on("connection",sock=>{
       else {
         const code=extensionCode(msg.error,"EXTENSION_ERROR");
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
-        const uncertain=WRITE_ACTIONS.has(request.action) && (["STALE_DOCUMENT","ACTION_UNCONFIRMED","FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
+        const uncertain=WRITE_ACTIONS.has(request.action) && !request.terminalCheck && (["STALE_DOCUMENT","ACTION_UNCONFIRMED","FILE_PLACEMENT_UNCONFIRMED","INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
           (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
         request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }
@@ -192,7 +192,9 @@ async function sendCommand(action,params,ctx) {
       err?reject(err):resolve(data);
     };
     const transferId=action==="screenshot" && extInfo?.capabilities?.includes("capture-v1")?randomUUID():undefined;
-    pending.set(id,{socket:sock,finish,action,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
+    // Structural checks are serialized with input, but an outdated frame cannot have sent an input event here.
+    const terminalCheck=action==="terminal" && ["inspect","bind","status"].includes(params.operation);
+    pending.set(id,{socket:sock,finish,action,terminalCheck,leaseId:ctx.lease?.id,tabId:ctx.tabId,transferId});
     timer=setTimeout(()=>finish(error("COMMAND_TIMEOUT","已发送命令的结果未知",504,false)),Math.max(1,timeout));
     ctx.signal.addEventListener("abort",abort,{once:true});
     if(ctx.signal.aborted) return abort();
