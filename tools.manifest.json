@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "package": "dsh-browser-bridge",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "统一工具 schema；协议 3，通过 atomic-session-v1 确认任务控制状态与租约。",
   "controlPolicy": {
     "leaseMs": 300000,
@@ -388,7 +388,7 @@
     {
       "name": "browser_click",
       "title": "单次点击",
-      "description": "单次点击；默认要求唯一可见匹配",
+      "description": "单次点击；默认要求唯一可见匹配。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -438,6 +438,61 @@
             "type": "string",
             "maxLength": 80,
             "description": "当前任务和文档的观测标识"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dom",
+              "trusted"
+            ],
+            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前快照的临时引用"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "basisId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "快照或截图返回的坐标基准 id"
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点横坐标"
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点纵坐标"
           }
         },
         "required": [
@@ -453,7 +508,7 @@
     {
       "name": "browser_type",
       "title": "填写输入框",
-      "description": "填写输入框；返回验证结果而不回显全文",
+      "description": "填写输入框；返回验证结果而不回显全文。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -496,6 +551,53 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dom",
+              "trusted"
+            ],
+            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前快照的临时引用"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "editor": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ace",
+              "monaco"
+            ],
+            "description": "指定编辑器根节点，替换模型全文并回读。优先显式指定类型"
           }
         },
         "required": [
@@ -512,7 +614,7 @@
     {
       "name": "browser_key",
       "title": "合成按键事件",
-      "description": "合成按键事件；不保证浏览器默认快捷键",
+      "description": "合成按键事件；不保证浏览器默认快捷键。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -560,6 +662,49 @@
             "type": "string",
             "maxLength": 80,
             "description": "当前任务和文档的观测标识"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dom",
+              "trusted"
+            ],
+            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前快照的临时引用"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "selector": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "浏览器输入的目标 CSS，默认当前焦点"
           }
         },
         "required": [
@@ -638,6 +783,15 @@
             "type": "string",
             "maxLength": 145,
             "description": "该次点击或按键结果中的 observation.actionId"
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "严格等待唯一、可见、未遮挡且位置稳定的 CSS 控件，不滚动"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
           }
         },
         "required": [
@@ -984,7 +1138,7 @@
     {
       "name": "browser_hover",
       "title": "向元素发送合成悬停事件",
-      "description": "向元素发送合成悬停事件",
+      "description": "向元素发送合成悬停事件。增强模式可按唯一 CSS、角色名称或快照引用定位，需本站授权。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1019,11 +1173,65 @@
           "agentName": {
             "type": "string",
             "description": "页面控制条展示的简短任务名称（不作为身份凭据）"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dom",
+              "trusted"
+            ],
+            "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前快照的临时引用"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "basisId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "快照或截图返回的坐标基准 id"
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点横坐标"
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点纵坐标"
           }
         },
         "required": [
-          "tabId",
-          "selector"
+          "tabId"
         ],
         "additionalProperties": false
       },
@@ -1217,11 +1425,13 @@
                 },
                 "expectedUrl": {
                   "type": "string",
-                  "description": "执行前校验当前 URL"
+                  "maxLength": 4096,
+                  "description": "期望页面 URL"
                 },
                 "documentId": {
                   "type": "string",
-                  "description": "执行前校验 documentId"
+                  "maxLength": 128,
+                  "description": "期望顶层文档 id"
                 },
                 "observationId": {
                   "type": "string",
@@ -1232,6 +1442,64 @@
                   "type": "string",
                   "maxLength": 145,
                   "description": "该次点击或按键结果中的 observation.actionId"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "dom",
+                    "trusted"
+                  ],
+                  "description": "dom 为原方式。trusted 需授权、CSS 唯一定位或快照引用，不会重试"
+                },
+                "root": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "description": "唯一的上级 CSS 根节点"
+                },
+                "role": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "确切的可访问角色"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "确切的可访问名称"
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "当前快照的临时引用"
+                },
+                "basisId": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "快照或截图返回的坐标基准 id"
+                },
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "description": "起点横坐标"
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "description": "起点纵坐标"
+                },
+                "editor": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "ace",
+                    "monaco"
+                  ],
+                  "description": "指定编辑器根节点，替换模型全文并回读。优先显式指定类型"
+                },
+                "strict": {
+                  "type": "boolean",
+                  "description": "严格等待唯一、可见、未遮挡且位置稳定的 CSS 控件，不滚动"
                 }
               },
               "required": [
@@ -1692,6 +1960,231 @@
       "action": "events",
       "concurrencySafe": true,
       "sideEffects": "read",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_snapshot",
+      "title": "读取有界可访问性快照",
+      "description": "按局部根节点获取主文档语义控件和临时引用。按候选分页，下一次快照和页面变化均使原引用失效。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "visibleOnly": {
+            "type": "boolean",
+            "description": "默认排除不可见元素"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32,
+            "description": "DOM 遍历深度，默认 12"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9900,
+            "description": "候选起始位置"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 96,
+            "description": "本次候选条数上限，默认 48"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId"
+        ],
+        "additionalProperties": false
+      },
+      "action": "snapshot",
+      "concurrencySafe": true,
+      "sideEffects": "read",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "browser_drag",
+      "title": "浏览器级拖动",
+      "description": "按元素、快照引用或截图基准定位，指定 CSS 终点、像素终点或 CSS 位移。可校验最终值，不能保证完整移动轨迹。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "标签页 id"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "当前任务的有效控制会话 id"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "可选幂等请求 id；结果未知时用 request_status 查询，不要换 id 重试"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "唯一的上级 CSS 根节点"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "确切的可访问角色"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "确切的可访问名称"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "当前快照的临时引用"
+          },
+          "expectedUrl": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "期望页面 URL"
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "期望顶层文档 id"
+          },
+          "basisId": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "快照或截图返回的坐标基准 id"
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点横坐标"
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "起点纵坐标"
+          },
+          "selector": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "起点 CSS"
+          },
+          "toSelector": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "终点 CSS"
+          },
+          "toX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "基准图内终点 X"
+          },
+          "toY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "基准图内终点 Y"
+          },
+          "dx": {
+            "type": "number",
+            "minimum": -20000,
+            "maximum": 20000,
+            "description": "横向 CSS 像素位移"
+          },
+          "dy": {
+            "type": "number",
+            "minimum": -20000,
+            "maximum": 20000,
+            "description": "纵向 CSS 像素位移"
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24,
+            "description": "分步数，默认 6"
+          },
+          "verifySelector": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "需要验证的结果控件 CSS"
+          },
+          "verifyAttribute": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "结果属性 data-* 或 aria-valuenow，默认 value"
+          },
+          "expectedValue": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "结果值"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "稳定任务身份；不能冒用其他任务"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "任务展示名称"
+          }
+        },
+        "required": [
+          "tabId"
+        ],
+        "additionalProperties": false
+      },
+      "action": "drag",
+      "concurrencySafe": false,
+      "sideEffects": "write",
       "timeoutMs": 60000
     }
   ]

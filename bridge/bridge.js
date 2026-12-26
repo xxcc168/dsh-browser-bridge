@@ -19,8 +19,8 @@ const pending=new Map(), records=new Map(), controlRequests=new Map();
 const controls=new ControlManager({sync:syncControl,onRevoke:(l,{closed=false}={})=>{
   for(const r of records.values())if(r.leaseId===l.id && ["queued","dispatched"].includes(r.state) && !(closed && r.action==="close"))r.controller?.abort();
 }});
-const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe"]);
-const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events"]);
+const WRITE_ACTIONS=new Set(["open","close","navigate","activate","click","type","key","scroll","check","select","hover","screenshot","evaluate","batch","dialoghandle","observe","drag"]);
+const ACTIONS=new Set([...WRITE_ACTIONS,"readPage","extract","wait","frames","listTabs","getActive","ping","dialog","events","snapshot"]);
 let extSocket=null,extInfo=null,lastPongAt=0,reconnects=0,nextScreenshotAt=0,connectionGeneration=0;
 const writeQueue=new WriteQueue(100);
 const log=(...args)=>console.log(new Date().toISOString(),"[bridge]",...args);
@@ -83,7 +83,7 @@ wss.on("connection",sock=>{
       else {
         const code=/^([A-Z_]+):?/.exec(msg.error || "")?.[1] || "EXTENSION_ERROR";
         // A tab may already exist when its window save or provisional lease fails; do not replay its creation.
-        const uncertain=WRITE_ACTIONS.has(request.action) && (code==="WINDOW_SCOPE_STORAGE_FAILED" ||
+        const uncertain=WRITE_ACTIONS.has(request.action) && (["INPUT_INTERRUPTED","EDITOR_WRITE_UNCONFIRMED","EDITOR_CHANGED","WINDOW_SCOPE_STORAGE_FAILED"].includes(code) ||
           (request.action==="open" && code==="CONTROL_REVOKED") || /Frame with ID|frame.*removed|context.*invalidated|tab.*closed/i.test(msg.error || ""));
         request.finish(error(code,msg.error || "扩展执行失败",code.startsWith("WINDOW_SCOPE_")?409:502,!uncertain));
       }
@@ -488,7 +488,7 @@ const server=http.createServer(async(req,res)=>{
     if(data?.ok===false)Object.assign(data,await describeFailure(data.code,tabId,owner,data.state,requestId));
     res.setHeader("X-DSH-Request-Id",requestId);
     // A journal is available only through an active same-document lease in the worker.
-    if(action==="events" && !record.error) {
+    if(["events","snapshot"].includes(action) && !record.error) {
       record.transient=true;record.result={retained:false,cursor:data.cursor};
     }
     sendJson(res,record.httpStatus || 200,data);

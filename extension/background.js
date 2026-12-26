@@ -1,5 +1,5 @@
 // DSH Browser Bridge, protocol 3. No page code or third-party runtime dependency.
-importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js");
+importScripts("control.js","site-policy.js","debugger-manager.js","dialogs.js","observation.js","accessibility.js","input.js");
 const DEFAULT_WS_URL = "ws://127.0.0.1:8765/ws";
 let ws = null;
 let generation = 0;
@@ -127,7 +127,7 @@ async function handleMessage(sock, raw) {
   }
   const response = await entry.promise;
   // Keep the replay fence, never a second copy of a transient event stream.
-  if(msg.command.action==="events")entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 请按原观测游标读取"});
+  if(["events","snapshot"].includes(msg.command.action))entry.promise=Promise.resolve({ok:false,error:"RESULT_NOT_RETAINED: 请按原观测游标读取"});
   // A response belongs to the socket that received its request, never a replacement socket.
   send(sock, {type:"response",id:msg.id,...response});
 }
@@ -181,6 +181,10 @@ async function runCommand(cmd,marked=false) {
   trackSite(tab);
   checkSite(tabId,tab.url,feature?feature.read:basicReads.has(cmd.action),feature?.group);
   if(cmd.action==="navigate")checkSite(undefined,cmd.url,false);
+  // Another unrelated write invalidates attribution to an earlier query.
+  if(!marked && !cmd.observationId && ["click","type","evaluate","key","check","select","drag"].includes(cmd.action)) {
+    const journal=observations.get(tabId);if(journal)journal.marker=null;
+  }
   // The marker is installed immediately before one authorized action. Never retry via a second path.
   if(!marked && cmd.observationId && ["click","key","evaluate","wait"].includes(cmd.action))
     return executeEnhanced(cmd,tab,{group:"observe",read:cmd.action==="wait",
@@ -456,6 +460,9 @@ async function pageAction(cmd) {
     el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
     await Promise.resolve();
     if (el.value!==expected) fail("STATE_MISMATCH","输入值未保留");
+    // A model-backed editor's hidden buffer is not the editor document.
+    if(el.closest?.(".ace_editor,.monaco-editor,.ace_text-input"))
+      return {typed:true,verified:false,verification:"buffer_only",tag:el.tagName};
     return {typed:true,verified:true,length:el.value.length,tag:el.tagName};
   }
   if (el.isContentEditable) {

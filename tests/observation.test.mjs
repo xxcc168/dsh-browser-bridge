@@ -103,3 +103,9 @@ test("revocation, disconnection and borrowed action identifiers cannot expose a 
     await assert.rejects(x.read(),/SITE_PERMISSION_REQUIRED|OBSERVATION_STALE|CONTROL_REVOKED/);
   }
 });
+
+test("a second unmarked write invalidates the prior action attribution",async()=>{
+  const w=await observe();await w.trigger("prior");
+  await w.command("click",{selector:"#other"});w.data.version="2";w.request("9.1");
+  await assert.rejects(w.read({actionId:"prior:1"}),/ACTION_STALE/);
+});

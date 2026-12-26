@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import {inputHtml,verifyInputs} from "./input-scenarios.mjs";
 import {once} from "node:events";
 
 // A disposable, same-origin fixture. All requests and test data stay on loopback.
@@ -53,7 +54,7 @@ export async function verifyEnhancements(env) {
   let count=0;
   const server=http.createServer((req,res)=>{
     if(req.url.startsWith("/api/query?")){res.writeHead(++count===1?503:200);res.end("RESPONSE_PRIVATE");return;}
-    res.writeHead(200,{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store"});res.end(queryHtml);
+    res.writeHead(200,{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store"});res.end(queryHtml+inputHtml);
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const fixture="http://127.0.0.1:"+server.address().port;
@@ -70,6 +71,7 @@ export async function verifyEnhancements(env) {
     };
     const context={...env,fixture,tabId,call};
     await verifyQueries(context);
+    await verifyInputs(context);
   } finally {
     if(tabId)await env.workerEval("chrome.tabs.remove("+tabId+").then(()=>true)").catch(()=>{});
     server.closeAllConnections();server.close();

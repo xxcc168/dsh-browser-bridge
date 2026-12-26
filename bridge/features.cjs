@@ -1,13 +1,17 @@
 "use strict";
 // Shared by the HTTP service and all adapters. A version number alone never grants access.
-const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1"];
-function requiredCapability(action,params={}) {
-  if(action==="dialog" || action==="dialoghandle")return "native-dialog-v1";
-  if(action==="observe" || action==="events" || params.observationId!==undefined)return "observation-v1";
-  return null;
+const capabilities=["atomic-session-v1","native-dialog-v1","task-window-v1","site-policy-v1","shared-debugger-v1","observation-v1","snapshot-v1","input-v1"];
+function requiredCapabilities(action,params) {
+  const flags=[];
+  if(action==="dialog" || action==="dialoghandle")flags.push("native-dialog-v1");
+  if(action==="observe" || action==="events" || params.observationId!==undefined)flags.push("observation-v1");
+  if(action==="snapshot" || params.strict || params.ref || params.role!==undefined || params.name!==undefined)flags.push("snapshot-v1");
+  if(action==="drag" || (["click","type","key","hover"].includes(action) &&
+    (params.mode==="trusted" || params.ref || params.role || params.name || params.editor || params.root || params.basisId)))flags.push("input-v1");
+  return flags;
 }
 function requirements(action,params={}) {
   const steps=action==="batch" && Array.isArray(params.steps)?params.steps:[{...params,action}];
-  return [...new Set(steps.map(step=>step && requiredCapability(step.action,step)).filter(Boolean))];
+  return [...new Set(steps.flatMap(step=>step?requiredCapabilities(step.action,step):[]))];
 }
 module.exports={capabilities,requirements};
