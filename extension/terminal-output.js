@@ -1,6 +1,6 @@
 // Only the visible rows of the bound component are candidates. No JS model, history or transport interception.
 featureGroups.set("terminalRead",{label:"终端输出（当前可见行）",capability:"terminal-read-v1",read:true,debug:false});
-function visibleTerminalRows(){
+function visibleTerminalRows(preservePrompt=false){
   const root=document.querySelector(".xterm");
   if(!root || document.querySelectorAll(".xterm").length!==1)return {error:"TERMINAL_AMBIGUOUS"};
   const visible=el=>{
@@ -17,11 +17,14 @@ function visibleTerminalRows(){
   if(!nodes.length)return {source:root.querySelector(".xterm-screen canvas")?"canvas":"none",lines:[]};
   let truncated=nodes.length>120;
   const lines=nodes.slice(-120).map(row=>{
-    const text=row.innerText.replace(/\u00a0/g," ").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,"").trimEnd();
+    // A trailing prompt space becomes an interior space when the terminal echoes text.
+    // Preserve it only for proof. Public reads and their incremental cursors stay normalized.
+    const raw=row.innerText.replace(/\u00a0/g," ").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,"");
+    const text=preservePrompt?raw:raw.trimEnd();
     if(text.length>1024)truncated=true;
     return text.slice(0,1024);
   });
-  while(lines.length && !lines.at(-1))lines.pop();
+  while(lines.length && !lines.at(-1).trimEnd())lines.pop();
   return {source,lines,truncated};
 }
 
@@ -35,9 +38,9 @@ function screenText(raw){
   const safe=lines.map(s=>secret.test(s)?"[已隐藏敏感行]":s);
   return {source:raw.source,lines:safe,truncated:!!raw.truncated,redacted:safe.some((s,i)=>s!==lines[i])};
 }
-async function terminalScreen(cmd,tab,binding){
+async function terminalScreen(cmd,tab,binding,preservePrompt=false){
   checkSite(tab.id,tab.url,true,"terminalRead");
-  const snapshot=screenText(await terminalInject(binding,visibleTerminalRows));
+  const snapshot=screenText(await terminalInject(binding,visibleTerminalRows,[preservePrompt]));
   const {view}=await checkedTerminal(cmd,tab);
   if(!view.clear)throw Error("TERMINAL_REGION_OBSCURED");
   checkSite(tab.id,tab.url,true,"terminalRead");

@@ -64,7 +64,7 @@ async function runTerminal(cmd,tab){
   if(cmd.operation==="visionResult")return confirmTerminalVision(cmd,tab);
   if(cmd.operation==="status"){
     const {binding,view}=await checkedTerminal(cmd,tab);
-    return {...bindingSummary(binding,view),...terminalReviewStatus(binding),valid:true};
+    return {...bindingSummary(binding,view),...terminalReviewStatus(binding,view),valid:true};
   }
   throw Error("INVALID_ARGUMENT: 未知终端操作");
 }

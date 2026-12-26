@@ -25,10 +25,14 @@ function expireTerminalReview(b){
     delete b.delivery;b.uncertain=true;
   }
 }
-function terminalReviewStatus(b){
+function terminalReviewStatus(b,view){
   expireTerminalReview(b);
+  // Placement of the cursor is independent of whether the reviewed line is still the same.
+  // Do not advertise a stale approval between a trusted edit and the final dispatch check.
+  const ticket=b.review?.editTicket ?? b.delivery?.editTicket;
+  if(ticket && !b.sending)terminalEditIntact(b,view,ticket);
   const r=b.review,d=b.delivery;
-  return {blocked:!!b.uncertain,approval:r?{approvalId:r.id,state:r.state,intent:r.kind,prefilled:!!r.prefill,expiresAt:r.expiresAt}:null,
+  return {blocked:!!b.uncertain,blockedReason:b.blockedReason,approval:r?{approvalId:r.id,state:r.state,intent:r.kind,prefilled:!!r.prefill,expiresAt:r.expiresAt}:null,
     delivery:d?{deliveryId:d.id,echo:d.echo,expiresAt:d.expiresAt}:null};
 }
 function requireTerminalFocus(view){
@@ -51,13 +55,17 @@ function armTerminalEditGuard(id,expiresAt){
     document.addEventListener(type,invalidate,{capture:true,passive:true,signal:controller.signal});
   return {armed:true};
 }
+function terminalEditIntact(b,view,ticket){
+  if(ticket && view.editTicket===ticket)return true;
+  delete b.review;delete b.delivery;b.uncertain=true;b.blockedReason="TERMINAL_INPUT_CHANGED";
+  return false;
+}
 function checkTerminalEdit(b,view,ticket){
-  if(ticket && view.editTicket===ticket)return;
-  delete b.review;delete b.delivery;b.uncertain=true;
-  throw Error("TERMINAL_INPUT_CHANGED: 确认期间终端发生了其他输入，请人工检查当前行");
+  if(!terminalEditIntact(b,view,ticket))
+    throw Error("TERMINAL_INPUT_CHANGED: 确认期间终端发生了其他输入，请人工检查当前行");
 }
 async function terminalProof(cmd,tab,b){
-  const snap=await terminalScreen(cmd,tab,b);
+  const snap=await terminalScreen(cmd,tab,b,true);
   if(snap.sensitive)throw Error("TERMINAL_SENSITIVE: 敏感输入提示已暂停");
   if(snap.truncated || (!snap.lines.length && snap.source!=="canvas"))
     throw Error("TERMINAL_OUTPUT_UNCERTAIN: 当前回显不足以核验");
@@ -188,6 +196,15 @@ async function terminalPopup(msg){
   return {ok:true};
 }
 
+// Fixed-width renderers replace blank cells instead of extending the row. Require everything
+// before the new text to be identical and every replaced cell to have been an ordinary blank.
+function exactTerminalEcho(prior,after,text){
+  if(after===prior+text || after===prior+"\n"+text)return true;
+  if(prior.length!==after.length)return false;
+  const end=after.replace(/ +$/,""),start=end.length-text.length;
+  return start>=0 && end.slice(start)===text && /^ +$/.test(prior.slice(start)) &&
+    prior.slice(0,start)===end.slice(0,start);
+}
 // An echo must be a newly appended copy, not an earlier matching fragment on the screen.
 async function confirmTerminalEcho(cmd,tab,b,before,review){
   const expected=review.text,limit=Math.min(cmd.deadline??Infinity,Date.now()+1300);
@@ -198,7 +215,7 @@ async function confirmTerminalEcho(cmd,tab,b,before,review){
     const {stamp,snap}=await terminalProof(cmd,tab,b);
     if(snap.source!==before.source)break;
     const canvas=snap.source==="canvas",prior=before.lines.join("\n"),after=snap.lines.join("\n");
-    if(!canvas && after!==prior+expected && after!==prior+"\n"+expected)continue;
+    if(!canvas && !exactTerminalEcho(prior,after,expected))continue;
     checkTerminalEdit(b,(await checkedTerminal(cmd,tab)).view,editTicket);
     const delivery={id:crypto.randomUUID(),text:expected,stamp,echo:canvas?"manual_required":"matched",
       editTicket,expiresAt};
@@ -228,6 +245,7 @@ async function sendTerminal(cmd,tab){
   terminalWriteAccess(tab);
   const {binding:b}=await checkedTerminal(cmd,tab);
   expireTerminalReview(b);
+  if(b.blockedReason)throw Error(b.blockedReason+": 原批准已失效，请人工检查当前行");
   const r=b.review;
   if(!r || r.id!==cmd.approvalId || b.sending)throw Error("TERMINAL_APPROVAL_EXPIRED");
   if(r.state!=="approved" || r.kind==="echo")throw Error("TERMINAL_APPROVAL_REQUIRED");

@@ -6,7 +6,7 @@ import {join} from "node:path";
 export async function verifyPrefill({origin,call,popup,workerEval,until,connection}){
   assert.equal(new URL(origin).hostname,"127.0.0.1");
   const {id:tabId}=await call("open",{url:origin+"/luna/?login_to=PRIVATE_HOST&login_account=PRIVATE_ACCOUNT",active:true});
-  const fixture=fn=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${fn.toString()}}).then(([r])=>r.result)`);
+  const fixture=(fn,...args)=>workerEval(`chrome.scripting.executeScript({target:{tabId:${tabId},frameIds:[0]},func:${fn.toString()},args:${JSON.stringify(args)}}).then(([r])=>r.result)`);
   const focus=()=>fixture(()=>document.querySelector("iframe").contentDocument.querySelector("textarea").focus());
   const counts=()=>fixture(()=>[window.received,window.submitted]);
   const operation=(operation,extra={},code)=>call("terminal",{tabId,operation,...extra},code);
@@ -106,7 +106,7 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
       const doc=document.querySelector("iframe").contentDocument;
       doc.querySelector(".xterm-screen").insertAdjacentHTML("beforeend",'<div class="xterm-rows"><div>ready&gt;</div></div>');
       doc.querySelector("textarea").addEventListener("input",e=>{
-        const line=doc.querySelector(".xterm-rows div");
+        const line=doc.querySelector(".xterm-rows div,.xterm-accessibility-tree div");
         if(line)line.textContent+=e.target.value;
       },true);
     });
@@ -125,12 +125,13 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     const reset=async()=>{
       await fixture(()=>{
         const doc=document.querySelector("iframe").contentDocument;
-        doc.querySelector(".xterm-rows")?.remove();
+        doc.querySelector(".xterm-rows,.xterm-accessibility-tree")?.remove();
         doc.querySelector("canvas").getContext("2d").clearRect(0,0,560,170);
         window.received=window.submitted=0;
       });
       const prev=await call("session_status",{tabId});
-      await call("session",{action:"release",sessionId:prev.sessionId});
+      // An uncertain delivery already relinquished the previous test lease.
+      if(prev.sessionId)await call("session",{action:"release",sessionId:prev.sessionId});
       await call("activate",{tabId});
       await popup(({grant})=>grant(tabId,"standard",permissions,"lease"));
       await call("activate",{tabId});await focus();({bindingId}=await bind());
@@ -143,6 +144,10 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     const {sessionId}=await connection.send("Target.attachToTarget",{targetId:local.targetId,flatten:true});
     try{await connection.send("Input.insertText",{text:"+"},sessionId);}
     finally{await connection.send("Target.detachFromTarget",{sessionId});}
+    // The task must see that the approval is already stale before it asks for Enter.
+    const changed=await status();
+    assert.equal(changed.blocked,true);assert.equal(changed.blockedReason,"TERMINAL_INPUT_CHANGED");
+    assert.equal(changed.approval,null);assert.equal(changed.delivery,null);
     await submit(edited.approvalId,"TERMINAL_INPUT_CHANGED");
     assert.deepEqual(await counts(),[2,0]);
     await reset();
@@ -172,6 +177,46 @@ export async function verifyPrefill({origin,call,popup,workerEval,until,connecti
     assert.equal((await status()).blocked,false);
     assert.notEqual((await call("session_status",{tabId})).sessionId,held);
     console.log("PASS H1 · unresolved input survives policy save, cleared only with operator reset and a new lease");
+    // The visible separator between the prompt and typed text must survive the echo comparison.
+    for(const kind of ["dom","aria"])for(const space of [""," ","\u00a0"]){
+      await reset();
+      await fixture((type,separator)=>{
+        const doc=document.querySelector("iframe").contentDocument;
+        const block=doc.createElement("div"),line=doc.createElement("div");
+        block.className=type==="dom"?"xterm-rows":"xterm-accessibility-tree";
+        if(type==="aria")line.setAttribute("role","listitem");
+        line.style.whiteSpace="pre";line.textContent="ready>"+separator;block.append(line);
+        doc.querySelector(".xterm-screen").append(block);
+      },kind,space);
+      const displayed=await draft();
+      assert.equal(displayed.echo,"matched");assert.equal(displayed.submitted,false);
+      assert.deepEqual(await counts(),[1,0]);
+      await oneClick(false);
+    }
+    console.log("PASS H3 · DOM and ARIA echoes preserve no space, ordinary space and nonbreaking space");
+    // Fixed-width renderers overwrite blank cells. Replacing any nonblank prefix is not an echo.
+    for(const rewrite of [false,true]){
+      await reset();
+      await fixture((different,expected)=>{
+        const doc=document.querySelector("iframe").contentDocument;
+        const block=doc.createElement("div"),line=doc.createElement("div");
+        block.className="xterm-rows";line.style.whiteSpace="pre";line.textContent="ready>".padEnd(48);
+        block.append(line);doc.querySelector(".xterm-screen").append(block);
+        doc.querySelector("textarea").addEventListener("input",()=>{
+          line.textContent=((different?"other> ":"ready> ")+expected).padEnd(48);
+        },{capture:true,once:true});
+      },rewrite,text);
+      if(!rewrite){
+        assert.equal((await draft()).echo,"matched");await oneClick(false);
+      }else{
+        const mismatch=await operation("prefill",{bindingId,text},"TERMINAL_DELIVERY_UNKNOWN");
+        assert.equal(mismatch.state,"unknown");
+        await until(async()=>!(await call("session_status",{tabId})).currentOwner,"mismatched prompt released");
+      }
+      assert.deepEqual(await counts(),[1,0]);
+    }
+    console.log("PASS H3 · fixed-width echo accepted only when the nonblank prefix is unchanged");
+    await reset();
     // Only fault the disposable browser's session-storage boundary after the debugger detached.
     const failCleanup=()=>workerEval(`(${(()=>{
       const storage=chrome.storage.session,original=storage.set;
