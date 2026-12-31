@@ -158,9 +158,14 @@ h1 {
 /* Keep the prefill preset clearly separate from the site permission Save action. */
 .prefill-choice { margin:10px 0 6px; padding:9px; border-radius:6px; background:#f0f7f7 }
 .prefill-options { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
-.prefill-options button { flex:1 0 auto; border:1px solid #81aeac; background:white; padding:6px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
-.prefill-options button:hover:enabled { background:#dff2ee }
-.prefill-options button:disabled { cursor:default; opacity:.6 }
+.prefill-options button { flex:1 0 auto }
+.prefill-options button,#site-select-all { border:1px solid #81aeac; background:white; padding:6px; border-radius:5px; font-size:12px; color:#124940; cursor:pointer }
+.prefill-options button:hover:enabled,#site-select-all:hover:enabled { background:#dff2ee }
+.prefill-options button:disabled,#site-select-all:disabled { cursor:default; opacity:.6 }
 .prefill-choice p { margin:6px 0 0 }
+/* Keep the draft count and shortcut together above the two-column checklist. */
+.site-group-header { display:flex; align-items:center; gap:8px; margin-top:10px }
+#site-selection { font-size:12px; color:#475569 }
+#site-select-all { margin-left:auto; padding:5px 12px }
 /* Separate the worker receipt from the unsaved selection below it. */
 #site-summary { margin:8px 0; font-weight:600; color:#19534e }

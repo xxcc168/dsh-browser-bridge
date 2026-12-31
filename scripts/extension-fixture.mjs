@@ -63,16 +63,49 @@ export async function withPopup({connection,worker,until},scenario,{native=false
     return result;
   }finally{if(!native)await connection.send("Target.closeTarget",{targetId});}
 }
-export async function verifySitePolicy({popup,tabId,api}) {
-  await popup(async({grant})=>{
+export async function verifySitePolicy({popup,tabId,api,until}) {
+  await popup(async({grant,clickElement,evaluate})=>{
     await grant(tabId,"readonly");
     const view=(await api("/api/sessions",{action:"status",tabId})).data;
     assert.equal(view.canRead,true);assert.equal(view.canWrite,false);
     assert.equal(view.site.mode,"readonly");
     assert.equal((await api("/api/tabs/"+tabId+"/content")).status,200);
     assert.equal((await api("/api/tabs/"+tabId+"/click",{selector:"#blank-alert"})).data.code,"SITE_READ_ONLY");
+    // Read-only selection cannot check a write permission. Deny has no eligible choices.
+    const site=async()=>(await api("/api/sessions",{action:"status",tabId})).data.site;
+    const selected=()=>evaluate('[...$("site-groups").querySelectorAll("input:checked")].map(i=>i.value).sort()');
+    const downloads=()=>evaluate('chrome.permissions.contains({permissions:["downloads"]})');
+    const hadDownloads=await downloads(),all=Object.keys(view.site.features).sort();
+    assert.equal(await evaluate('$("site-select-all")?.textContent'),"一键全选");
+    await clickElement('$("site-select-all")');
+    assert.deepEqual(await selected(),["capture","downloads","observe","snapshot","terminalRead","terminalVision"]);
+    assert.deepEqual(await evaluate('[$("site-mode").value,$("site-scope").value]'),["readonly","site"]);
+    await evaluate('$("site-mode").value="deny";$("site-mode").onchange()');
+    assert.equal(await evaluate('$("site-select-all").disabled'),true);
+    assert.deepEqual((await site()).allow,[]);
+
+    // Select all edits the current site's draft, not its active grant or the browser's optional permissions.
+    await grant(tabId,"standard");
+    await evaluate('$("site-scope").value="lease";$("site-select-all").click()');
+    assert.deepEqual(await selected(),[]);
+    await clickElement('$("prefill-only")');
+    assert.equal(await evaluate('$("site-selection").textContent'),"已选 3 / "+all.length+" 项");
+    await clickElement('$("site-select-all")');
+    assert.deepEqual(await selected(),all);
+    assert.equal(await evaluate('$("site-select-all").disabled'),true);
+    await clickElement('$("site-groups").querySelector("input")');
+    await clickElement('$("site-select-all")');
+    assert.equal(await evaluate('$("site-scope").value'),"lease");
+    assert.equal(await evaluate('$("terminal-consent").checked || $("confirm-files").checked'),false);
+    assert.match(await evaluate('$("site-feedback").textContent'),/尚未保存/);
+    assert.deepEqual((await site()).allow,[]);
+    await clickElement('$("save-site")');
+    await until(()=>evaluate('$("site-feedback").textContent.startsWith("已保存")'),"save all site permissions");
+    const saved=await site();
+    assert.equal(saved.scope,"lease");assert.deepEqual(saved.allow.sort(),all);
+    assert.equal(await downloads(),hadDownloads);
     await grant(tabId,"standard");
   });
   assert.equal((await api("/api/sessions",{action:"status",tabId})).data.canWrite,true);
-  console.log("PASS real site permission: popup read-only, write rejected before dispatch, popup restore");
+  console.log("PASS real site permission: select eligible only, explicit save, unchanged scope, read-only, deny and restore");
 }

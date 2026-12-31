@@ -2,9 +2,18 @@
 (()=>{
   let state=null,revision=0;
   const tabs=$("site-tab"),mode=$("site-mode"),scope=$("site-scope"),feedback=$("site-feedback");
+  const groups=$("site-groups"),selectAll=$("site-select-all");
   const message=(text,error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
   // Display what the worker actually granted, including after reopening the popup.
   const summary=site=>site.allow.length+" 项增强权限 · "+(site.scope==="lease"?"仅本次控制":"本站持续有效");
+  // Count and save the same enabled choices, even when switching modes with a draft open.
+  const selected=()=>[...groups.querySelectorAll("input:checked:enabled")].map(input=>input.value);
+  function syncSelection(){
+    const total=groups.querySelectorAll("input:enabled").length,count=selected().length;
+    $("site-selection").textContent=total?"已选 "+count+" / "+total+" 项":"无可选项";
+    selectAll.disabled=count===total;
+    return count;
+  }
   function filter() {
     const deny=mode.value==="deny";
     $("prefill-only").disabled=mode.value!=="standard" || !state.site.features.terminalPrefill;
@@ -12,16 +21,17 @@
       !state.site.features.terminalVision || !state.site.features.capture;
     scope.options[1].disabled=deny || !state.leaseId;
     if(scope.options[1].disabled)scope.value="site";
-    for(const input of $("site-groups").querySelectorAll("input"))
+    for(const input of groups.querySelectorAll("input"))
       input.disabled=deny || (mode.value==="readonly" && input.dataset.read!=="true");
+    syncSelection();
   }
   function render(data) {
     state=data;mode.value=data.site.mode;scope.value=data.site.scope;
-    const list=$("site-groups");list.replaceChildren();
+    groups.replaceChildren();
     for(const group of data.groups) {
       const label=document.createElement("label"),input=document.createElement("input");
       input.type="checkbox";input.value=group.id;input.dataset.read=String(group.read);
-      input.checked=data.site.allow.includes(group.id);label.append(input,group.label);list.append(label);
+      input.checked=data.site.allow.includes(group.id);label.append(input,group.label);groups.append(label);
     }
     filter();$("site-controls").hidden=false;
     $("site-summary").textContent="当前生效 · "+summary(data.site);
@@ -43,23 +53,29 @@
   tabs.onchange=()=>{state=null;$("site-controls").hidden=true;void send("dsb-get-site");};
   mode.onchange=filter;
   // Clear the saved message as soon as the operator starts another edit.
-  $("site-controls").addEventListener("change",()=>{
-    const count=$("site-groups").querySelectorAll("input:checked:not(:disabled)").length;
-    message("已选择 "+count+" 项，尚未保存。");
-  });
+  function showDraft(){
+    message("已选择 "+syncSelection()+" 项，尚未保存。请核对生效范围。");
+  }
+  $("site-controls").addEventListener("change",showDraft);
+  // Only a user gesture can fill the draft. Never change mode, scope or unrelated confirmations.
+  selectAll.onclick=event=>{
+    if(!event.isTrusted || !state || selectAll.disabled)return;
+    for(const input of groups.querySelectorAll("input:enabled"))input.checked=true;
+    showDraft();
+  };
   // Preserve the operator's mode and scope. A preset never sends a grant or enables unrelated capabilities.
   function selectPrefill(event,guarded){
     if(!event.isTrusted || !state || mode.value!=="standard" || event.currentTarget.disabled)return;
     const required=new Set(["terminalRead","terminalInput","terminalPrefill"]);
     if(guarded){required.add("terminalVision");required.add("capture");}
-    for(const input of $("site-groups").querySelectorAll("input"))input.checked=required.has(input.value);
-    message("已选择 "+required.size+" 项，尚未保存。请核对生效范围。");
+    for(const input of groups.querySelectorAll("input"))input.checked=required.has(input.value);
+    showDraft();
   }
   $("prefill-only").onclick=event=>selectPrefill(event,false);
   $("prefill-guarded").onclick=event=>selectPrefill(event,true);
   $("save-site").onclick=async event=>{
     if(!event.isTrusted || !state)return;
-    const allow=[...$("site-groups").querySelectorAll("input:checked:not(:disabled)")].map(input=>input.value);
+    const allow=selected();
     await send("dsb-set-site",{origin:state.site.origin,mode:mode.value,scope:scope.value,leaseId:state.leaseId,allow});
   };
   $("resume-debugger").onclick=event=>{
